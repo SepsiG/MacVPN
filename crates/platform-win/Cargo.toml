@@ -48,7 +48,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # WinRT toasts and the COM file dialogs; the version Tauri already brings (no new crate in Cargo.lock).
-windows = { version = "=0.62.2", features = [
+windows = { version = "=0.101.0", features = [
     "Data_Xml_Dom",
     "Foundation",
     "UI_Notifications",
