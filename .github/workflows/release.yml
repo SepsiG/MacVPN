@@ -84,7 +84,7 @@ jobs:
           V="${GITHUB_REF_NAME#v}"
           CONF=$(plutil -extract version raw -o - app/src-tauri/tauri.conf.json)
           [ "$CONF" = "$V" ] || { echo "tauri.conf.json version ($CONF) != tag ($V)"; exit 1; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.8.2"
           # No automatic cache: release builds must not restore a cache written elsewhere.
@@ -160,7 +160,7 @@ jobs:
         run: |
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "The tagged commit $GITHUB_SHA is not on main"; exit 1; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.8.2"
           # No automatic cache: release builds must not restore a cache written elsewhere.
@@ -249,7 +249,7 @@ jobs:
         run: |
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "The tagged commit $GITHUB_SHA is not on main"; exit 1; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.8.2"
           # No automatic cache: release builds must not restore a cache written elsewhere.
