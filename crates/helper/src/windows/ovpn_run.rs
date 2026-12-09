@@ -18,7 +18,6 @@ pub const MFA_MAX_SECS: u64 = 420;
 /// What `openvpn.exe`'s stdout and stderr said so far.
 pub struct Output {
     masker: Masker,
-    pub done: bool,
     pub auth_failed: bool,
     pub dco_incompatible: bool,
     /// OpenVPN could not bind its management port (`socket.c` `socket_bind` with the prefix `MANAGEMENT`): another
@@ -27,9 +26,6 @@ pub struct Output {
     /// The server's latest push (its `PUSH_REPLY` lines, merged while `push-continuation 2` says more follow; a new
     /// push replaces it: a restart, or another remote after a failed attempt): the DNS manager's input.
     pub push: Option<Push>,
-    /// How often the connection completed ("Initialization Sequence Completed"): the first is `up`'s, each later
-    /// one a restart of OpenVPN inside the same process (`ping-restart`, `SIGUSR1`).
-    pub connects: u32,
     last: Vec<u8>,
 }
 
@@ -38,12 +34,10 @@ impl Output {
     pub fn new(masker: Masker) -> Output {
         Output {
             masker,
-            done: false,
             auth_failed: false,
             dco_incompatible: false,
             mgmt_bind_failed: false,
             push: None,
-            connects: 0,
             last: Vec::new(),
         }
     }
@@ -56,11 +50,9 @@ impl Output {
         if !ovpn_log::log_safe(line) {
             return None;
         }
-        // The predicates of macOS over one line (they skip `ECHO:` lines themselves).
-        if ovpn_log::ovpn_done(line) {
-            self.done = true;
-            self.connects = self.connects.saturating_add(1);
-        }
+        // The predicates of macOS over one line (they skip `ECHO:` lines themselves). Completion is not one of
+        // them: OpenVPN 2.7's `--mute` can swallow "Initialization Sequence Completed", so the engine takes it from
+        // the management interface (`BridgeState::connects`).
         self.auth_failed |= ovpn_log::ovpn_auth_failed(line);
         self.dco_incompatible |= ovpn_log::dco_incompatible(line);
         self.mgmt_bind_failed |= mgmt_bind_failed(line);
@@ -96,6 +88,7 @@ fn mgmt_bind_failed(line: &[u8]) -> bool {
 
 /// What the wait loop sees at one look.
 pub struct Snapshot<'a> {
+    /// OpenVPN reported CONNECTED on its management interface.
     pub done: bool,
     pub auth_failed: bool,
     pub dco_incompatible: bool,
@@ -238,12 +231,9 @@ mod tests {
         assert_eq!(o.last_line(), "x password was ***");
         // A dynamic challenge is not final; an echoed completion is not completion.
         o.line(b"x AUTH_FAILED,CRV1:R:st:Ym9i:PIN");
-        o.line(b"2026-10-22 10:00:01 ECHO:msg Initialization Sequence Completed");
-        assert!(!o.auth_failed && !o.done);
+        assert!(!o.auth_failed);
         o.line(b"OPTIONS ERROR: pushed options are incompatible with data channel offload. Use --disable-dco");
         assert!(o.dco_incompatible);
-        o.line(b"2026-10-22 10:00:02 Initialization Sequence Completed\r");
-        assert!(o.done);
         o.line(b"2026 AUTH: Received control message: AUTH_FAILED");
         assert!(o.auth_failed);
         // The management port taken by someone else (OpenVPN 2.7's message; an echo of it is not it).
@@ -254,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_push_and_every_connect_are_kept_for_the_dns() {
+    fn the_latest_push_is_kept_for_the_dns() {
         let mut o = Output::new(Masker::default());
         o.line(b"2026-11-27 10:00:00 SENT CONTROL [server]: 'PUSH_REQUEST' (status=1)");
         assert_eq!(o.push, None);
@@ -262,17 +252,13 @@ mod tests {
         o.line(b"2026-11-27 09:59:00 PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 192.0.2.53'");
         o.line(b"2026-11-27 10:00:01 PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 10.99.0.53,redirect-gateway def1,push-continuation 2'");
         o.line(b"2026-11-27 10:00:01 PUSH: Received control message: 'PUSH_REPLY,dhcp-option DOMAIN lab.test,ifconfig 10.8.0.6 255.255.255.0,push-continuation 1'\r");
-        o.line(b"2026-11-27 10:00:02 Initialization Sequence Completed");
-        assert_eq!(o.connects, 1);
         let p = o.push.clone().unwrap();
         assert_eq!(p.dns.servers, ["10.99.0.53"]);
         assert_eq!(p.dns.search, ["lab.test"]);
         assert!(p.redirect_gateway);
         assert_eq!(p.local, Some("10.8.0.6".parse().unwrap()));
-        // A restart inside the process: its push replaces the old one, its completion counts.
+        // A restart inside the process: its push replaces the old one.
         o.line(b"2026-11-27 11:00:01 PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 10.0.0.1'");
-        o.line(b"2026-11-27 11:00:02 Initialization Sequence Completed");
-        assert_eq!(o.connects, 2);
         let p = o.push.unwrap();
         assert_eq!(p.dns.servers, ["10.0.0.1"]);
         assert!(!p.redirect_gateway);

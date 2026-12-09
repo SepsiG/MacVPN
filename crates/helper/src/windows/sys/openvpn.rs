@@ -32,7 +32,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -46,6 +46,8 @@ const GRACE: Duration = Duration::from_secs(5);
 const KILL_WAIT: Duration = Duration::from_secs(5);
 /// The look interval of the wait loop.
 const TICK: Duration = Duration::from_millis(200);
+/// How long the output readers get to catch up with a CONNECTED ([`Run::settle_output`]).
+const SETTLE: Duration = Duration::from_millis(250);
 /// The management ports: below Windows' default dynamic (ephemeral) range 49152–65535, so no connecting socket of
 /// any process is given one of them by chance (an outgoing connection's port would make OpenVPN's bind fail; the
 /// service's own connect to a port nobody listens on yet could reach itself). Above the common fixed ports.
@@ -149,6 +151,17 @@ struct Run {
 }
 
 impl Run {
+    /// OpenVPN reported CONNECTED on its management interface (its log line can be muted, see `bridge_state`).
+    fn connected(&self) -> bool {
+        self.bridge.connects() > 0
+    }
+
+    /// Lets the output readers take in what OpenVPN printed just before a CONNECTED: it writes (and flushes) its
+    /// push line before the state goes out on the management socket, but the readers run on other threads.
+    fn settle_output(&self) {
+        std::thread::sleep(SETTLE);
+    }
+
     /// Gives the readers up to a second to reach the end of the output (once the process has exited).
     fn drain_output(&self) {
         let until = Instant::now() + Duration::from_secs(1);
@@ -276,12 +289,25 @@ impl OpenVpnEngine {
         let sink: Arc<dyn LogSink> = req.log.clone();
         let stopper = proc.clone();
         let bridge_log = sink.clone();
-        let bridge = Arc::new(BridgeState::new(
-            Box::new(move |line| bridge_log.line(&format!("[mgmt] {line}"))),
-            Box::new(move || {
-                let _ = stopper.stop();
-            }),
-        ));
+        // Each CONNECTED after the first is OpenVPN restarting inside the process: its DNS follows the new push.
+        let this_run: Arc<OnceLock<Weak<Run>>> = Arc::default();
+        let (restarted_run, restart_sink, restart_log) = (this_run.clone(), sink.clone(), self.log.clone());
+        let bridge = Arc::new(
+            BridgeState::new(
+                Box::new(move |line| bridge_log.line(&format!("[mgmt] {line}"))),
+                Box::new(move || {
+                    let _ = stopper.stop();
+                }),
+            )
+            .on_connected(Box::new(move |connects| {
+                if connects > 1
+                    && let Some(run) = restarted_run.get().and_then(Weak::upgrade)
+                    && !run.closed.load(Ordering::SeqCst)
+                {
+                    reapply_dns(&run, &restart_sink, &restart_log);
+                }
+            })),
+        );
         let dns = self.dns.clone().map(|manager| RunDns {
             manager,
             request: req.secrets.dns.clone(),
@@ -301,10 +327,11 @@ impl OpenVpnEngine {
             since: unix_now(),
             dns,
         });
+        let _ = this_run.set(Arc::downgrade(&run));
         // Registered before anything waits: a `down` from now on stops this attempt.
         lock(&self.runs).insert(id.to_string(), run.clone());
         for pipe in [stdout.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), stderr.map(|s| Box::new(s) as _)] {
-            spawn_reader(pipe, &run, sink.clone(), self.log.clone());
+            spawn_reader(pipe, &run, sink.clone());
         }
         let deadline = Instant::now() + MGMT_CONNECT;
         let gone = || proc.exited();
@@ -364,7 +391,7 @@ impl OpenVpnEngine {
                 wait.step(
                     unix_now(),
                     &Snapshot {
-                        done: out.done,
+                        done: run.connected(),
                         auth_failed: out.auth_failed,
                         dco_incompatible: out.dco_incompatible,
                         exited,
@@ -376,6 +403,7 @@ impl OpenVpnEngine {
             match verdict {
                 None => continue,
                 Some(Verdict::Connected) => {
+                    run.settle_output();
                     // A `down` while it connected wins (the service then reports it).
                     return if self.run_of(id).is_some_and(|r| Arc::ptr_eq(&r, run)) {
                         Ok(())
@@ -448,27 +476,18 @@ fn start(exe: &Path, argv: &[std::ffi::OsString], dir: &Path) -> std::io::Result
 }
 
 /// One output pipe: every line judged by [`Output`] and, if it may, written to the connection log (until `down`).
-fn spawn_reader(pipe: Option<Box<dyn std::io::Read + Send>>, run: &Arc<Run>, sink: Arc<dyn LogSink>, log: ServiceLog) {
+fn spawn_reader(pipe: Option<Box<dyn std::io::Read + Send>>, run: &Arc<Run>, sink: Arc<dyn LogSink>) {
     let run = run.clone();
     std::thread::spawn(move || {
         if let Some(pipe) = pipe {
             // No masking here (the sink masks); only the line splitting with its length cap.
             Masker::default().stream_lines(pipe, MAX_LINE, |line| {
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
-                let (logged, restarted) = {
-                    let mut out = lock(&run.out);
-                    let before = out.connects;
-                    let logged = out.line(line);
-                    (logged, out.connects > before && before > 0)
-                };
-                let open = !run.closed.load(Ordering::SeqCst);
+                let logged = lock(&run.out).line(line);
                 if let Some(l) = logged
-                    && open
+                    && !run.closed.load(Ordering::SeqCst)
                 {
                     sink.line(&String::from_utf8_lossy(&l));
-                }
-                if restarted && open {
-                    reapply_dns(&run, &sink, &log);
                 }
                 true
             });
@@ -506,6 +525,7 @@ fn reapply_dns(run: &Arc<Run>, sink: &Arc<dyn LogSink>, log: &ServiceLog) {
     }
     let (run, sink, log) = (run.clone(), sink.clone(), log.clone());
     std::thread::spawn(move || {
+        run.settle_output();
         let Some(d) = &run.dns else { return };
         let vpn = dns_facts_of(&run, &log);
         let tunnel = dns::tunnel_from(d.config_full_tunnel, vpn.pushed_full_tunnel);
@@ -531,7 +551,7 @@ fn reapply_dns(run: &Arc<Run>, sink: &Arc<dyn LogSink>, log: &ServiceLog) {
 fn release_ended(run: &Run, sink: &dyn LogSink) {
     if let Some(d) = &run.dns
         && !run.closed.load(Ordering::SeqCst)
-        && lock(&run.out).done
+        && run.connected()
     {
         d.manager.release_run(&run.id, run.generation, sink);
     }
@@ -601,7 +621,7 @@ impl Engine for OpenVpnEngine {
     fn state(&self, id: &str) -> Option<EngineState> {
         let run = self.run_of(id)?;
         let running = !run.proc.exited();
-        let done = lock(&run.out).done;
+        let done = run.connected();
         let state = match (running, done) {
             (true, true) => "connected",
             (true, false) => "connecting",
@@ -615,7 +635,7 @@ impl Engine for OpenVpnEngine {
     /// the process runs and the first connect is done.
     fn liveness(&self, id: &str) -> Option<macvpn_core::liveness::Liveness> {
         let run = self.run_of(id)?;
-        if run.proc.exited() || !lock(&run.out).done {
+        if run.proc.exited() || !run.connected() {
             return None;
         }
         Some(macvpn_core::liveness::Liveness::OpenVpn { reconnecting_since: run.bridge.reconnecting_since() })
@@ -624,7 +644,7 @@ impl Engine for OpenVpnEngine {
     /// Live traffic: OpenVPN's latest `>BYTECOUNT` of this process run, while it runs and once connected.
     fn traffic(&self, id: &str) -> Option<macvpn_core::traffic::ByteCount> {
         let run = self.run_of(id)?;
-        if run.proc.exited() || !lock(&run.out).done {
+        if run.proc.exited() || !run.connected() {
             return None;
         }
         let (rx, tx) = (*lock(&run.bytes))?;

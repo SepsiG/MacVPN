@@ -5,7 +5,7 @@
 use crate::macos::exec::{Cmd, EnvMode};
 use crate::macos::fsx;
 use crate::macos::log::{Log, ROOT_LOG_KEEP, ROOT_LOG_MAX, flush_root_log};
-use crate::macos::openvpn::{mgmt_alive, ovpn_alive};
+use crate::macos::openvpn::{mgmt_alive, ovpn_alive, ovpn_completed};
 use crate::macos::paths::{Settings, is_dir, is_file, is_symlink};
 use crate::macos::testmode::is_digits;
 use crate::macos::wireguard::{is_iface, is_utun};
@@ -20,12 +20,6 @@ pub struct State {
     pub state: &'static str,
     pub iface: String,
     pub ip: String,
-}
-
-/// The completion check on a run directory's root-only openvpn.log.
-fn ovpn_completed(d: &Path) -> bool {
-    let f = d.join("openvpn.log");
-    is_file(&f) && !is_symlink(&f) && crate::macos::log::ovpn_done_file(&f)
 }
 
 /// `status_one`
@@ -265,6 +259,29 @@ mod tests {
         let s = Settings::resolve(true, t, String::new());
         assert_eq!(render(&s), crate::shared::status_json::tests::GOLDEN_1_4);
         fsx::remove_rf(&base);
+    }
+
+    /// OpenVPN 2.7's `--mute` can swallow "Initialization Sequence Completed": the bridge's run file `tunnel`
+    /// (written at CONNECTED) counts as completed too; a symlink never does.
+    #[test]
+    fn a_connect_whose_completion_line_was_muted_counts_as_completed() {
+        let d = std::env::temp_dir().join(format!("mvpn-status-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("openvpn.log"), "x 3 variation(s) on previous 20 message(s) suppressed by --mute\n")
+            .unwrap();
+        assert!(!ovpn_completed(&d));
+        std::os::unix::fs::symlink(d.join("openvpn.log"), d.join("tunnel")).unwrap();
+        assert!(!ovpn_completed(&d));
+        std::fs::remove_file(d.join("tunnel")).unwrap();
+        std::fs::write(d.join("tunnel"), "up\n").unwrap();
+        assert!(ovpn_completed(&d));
+        // A restart after the first connect is still a completed connect.
+        std::fs::write(d.join("tunnel"), "reconnecting 1700000000\n").unwrap();
+        assert!(ovpn_completed(&d));
+        std::fs::remove_file(d.join("tunnel")).unwrap();
+        std::fs::write(d.join("openvpn.log"), "2026-12-09 08:52:30 Initialization Sequence Completed\n").unwrap();
+        assert!(ovpn_completed(&d));
+        fsx::remove_rf(&d);
     }
 
     #[test]

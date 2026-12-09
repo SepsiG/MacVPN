@@ -39,6 +39,15 @@ pub fn mgmt_status(run: &Path) -> Option<String> {
     valid_status(s).then(|| s.to_string())
 }
 
+/// OpenVPN completed a connect in run directory `run`: its root-only `openvpn.log` says "Initialization Sequence
+/// Completed", or the bridge saw a CONNECTED state (its run file `tunnel`, written then). OpenVPN 2.7's `--mute`
+/// can swallow the log line (it shares mute category 0 with the route lines before it); the management interface
+/// never mutes. Symlinks never count.
+pub fn ovpn_completed(run: &Path) -> bool {
+    let (olog, tunnel) = (run.join("openvpn.log"), run.join("tunnel"));
+    (is_file(&olog) && !is_symlink(&olog) && log::ovpn_done_file(&olog)) || (is_file(&tunnel) && !is_symlink(&tunnel))
+}
+
 /// `fail_openvpn`: stop the process, restore DNS, remove the run directory, exit.
 fn fail(ctx: &Ctx, msg: String) -> Exit {
     let _ = cleanup(ctx);
@@ -277,7 +286,7 @@ fn openvpn_version(ctx: &Ctx, ovpn: &Path) -> Option<(u32, u32)> {
     parse_version(&String::from_utf8_lossy(&out))
 }
 
-/// The wait for `Initialization Sequence Completed`. While the bridge waits for authentication (`wait <unix time>`
+/// The wait for the connect ([`ovpn_completed`]). While the bridge waits for authentication (`wait <unix time>`
 /// in the root-only mgmt-status) the deadline moves (+15 s for the server), at most to `UP_TIMEOUT + MFA_MAX`.
 fn wait_connected(ctx: &Ctx, olog: &Path) -> R {
     let run = ctx.run().to_path_buf();
@@ -291,7 +300,7 @@ fn wait_connected(ctx: &Ctx, olog: &Path) -> R {
             ctx.check_term()?;
         }
         flush_root_log(&ctx.log, olog, "", false, &masker);
-        if log::ovpn_done_file(olog) {
+        if ovpn_completed(&run) {
             return Ok(());
         }
         let st = mgmt_status(&run);

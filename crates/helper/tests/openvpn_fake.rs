@@ -125,6 +125,21 @@ fn a_connection_comes_up_with_the_stored_credentials_and_goes_down() {
     assert!(!st.contains(ID), "{st}");
 }
 
+/// OpenVPN 2.7's `--mute` can swallow "Initialization Sequence Completed" (the route and netsh lines before it share
+/// its mute category): the connect still completes, from the management interface's CONNECTED.
+#[test]
+fn a_connect_whose_completion_line_was_muted_still_comes_up() {
+    let c = Console::start();
+    let r = c.up("muted", "dev tun\n", "");
+    assert_eq!(r.code, 0, "{}", err(&r));
+    eventually("connected in status", || {
+        let st = String::from_utf8(c.call(&["status"], b"").stdout).unwrap();
+        st.contains(ID) && st.contains("connected") && st.contains("10.8.0.2")
+    });
+    assert!(!c.log().contains("Initialization Sequence Completed"));
+    assert_eq!(c.call(&["down", "openvpn", ID], b"").code, 0);
+}
+
 #[test]
 fn a_dynamic_challenge_is_answered_through_auth_state_and_respond() {
     let c = Console::start();

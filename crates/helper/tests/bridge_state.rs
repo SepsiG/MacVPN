@@ -125,6 +125,9 @@ impl BridgeFiles for Recorder {
     fn stop_openvpn(&mut self) {
         self.inner.stop_openvpn()
     }
+    fn tunnel(&mut self, reconnecting_since: Option<u64>) {
+        self.inner.tunnel(reconnecting_since)
+    }
 }
 
 const CRV1: &[u8] =
@@ -214,6 +217,41 @@ fn a_refused_first_sign_in_is_not_a_session_end() {
     let log = r.log.join("\n");
     assert!(log.contains("the server says: denied"), "{log}");
     assert!(!log.contains(macvpn_helper::shared::bridge::SIGN_IN_AGAIN_LINE), "{log}");
+}
+
+/// OpenVPN 2.7's `--mute` can swallow its "Initialization Sequence Completed" line (the same mute category as the
+/// route and netsh lines before it), so the engine learns of every completed connect from the management
+/// interface: each `>STATE:…,CONNECTED,…` counts once (a restart inside the process too) and reaches the hook.
+#[test]
+fn every_connected_state_is_counted_and_reported() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let state = Arc::new(
+        BridgeState::new(Box::new(|_| {}), Box::new(|| {})).on_connected(Box::new(move |n| s.lock().unwrap().push(n))),
+    );
+    assert_eq!(state.connects(), 0);
+    let stream = Script {
+        steps: vec![
+            Step::Data(NEED_AUTH),
+            Step::Data(CONNECTED),
+            Step::Data(b">STATE:1700000100,RECONNECTING,ping-restart,,,,,\r\n"),
+            Step::Data(b">STATE:1700000101,WAIT,,,,,,\r\n"),
+            Step::Data(CONNECTED),
+        ]
+        .into(),
+        state: state.clone(),
+        written: Arc::default(),
+    };
+    let creds = Some(macvpn_core::management::ManagementCredentials {
+        username: "alice".into(),
+        password: "pw".into(),
+        packed: false,
+    });
+    let seen_ui = Arc::new(Mutex::new(Vec::new()));
+    let files = Recorder { inner: InProcessFiles::new(state.clone()), seen: seen_ui };
+    Bridge::new(BridgeArgs::in_process(ID, 420.0).unwrap(), stream, files, creds).run();
+    assert_eq!(state.connects(), 2);
+    assert_eq!(*seen.lock().unwrap(), [1, 2]);
 }
 
 #[test]

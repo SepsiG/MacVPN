@@ -3,6 +3,11 @@
 //! (macOS: `<run>/mgmt-resp`) comes from `respond`, and `mgmt-status` is read by the engine's wait loop. Nothing of
 //! it is a file, so nothing of it can be planted, read or replaced by another process.
 //!
+//! Every completed connect (`>STATE:…,CONNECTED,…`, a restart inside the process too) is counted here and reported
+//! to the engine ([`BridgeState::on_connected`]): OpenVPN 2.7's `--mute` can swallow its own "Initialization Sequence
+//! Completed" line (it shares mute category 0 with the route and `netsh` lines before it), the management interface
+//! never mutes.
+//!
 //! [`StateWatch`] passes the management stream through to the bridge and takes the tunnel's address from OpenVPN's
 //! `>STATE:…,CONNECTED,…` line (OpenVPN on Windows logs no adapter name at the default verbosity; the address is
 //! what `status` reports).
@@ -29,6 +34,8 @@ const UI_MAX: usize = 8192;
 
 type LogFn = Box<dyn Fn(&str) + Send + Sync>;
 type StopFn = Box<dyn Fn() + Send + Sync>;
+/// Told the number of completed connects so far (1: the first, more: a restart inside the process).
+pub type ConnectedFn = Box<dyn Fn(u32) + Send + Sync>;
 
 /// What the bridge of one connection shares with the service.
 pub struct BridgeState {
@@ -37,8 +44,11 @@ pub struct BridgeState {
     response: Mutex<Option<Zeroizing<Vec<u8>>>>,
     /// Dead-tunnel detection: `Some(t)` OpenVPN restarts the tunnel itself since `t` (after it was connected).
     reconnecting_since: Mutex<Option<u64>>,
+    /// How often OpenVPN reported CONNECTED (its first connect, then each restart inside the process).
+    connects: Mutex<u32>,
     log: LogFn,
     stop: StopFn,
+    connected: Option<ConnectedFn>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -53,9 +63,21 @@ impl BridgeState {
             status: Mutex::default(),
             response: Mutex::default(),
             reconnecting_since: Mutex::default(),
+            connects: Mutex::default(),
             log,
             stop,
+            connected: None,
         }
+    }
+
+    /// `connected` is told each completed connect (on the bridge's thread, after it is counted).
+    pub fn on_connected(self, connected: ConnectedFn) -> BridgeState {
+        BridgeState { connected: Some(connected), ..self }
+    }
+
+    /// How often OpenVPN reported CONNECTED so far (0: not connected yet).
+    pub fn connects(&self) -> u32 {
+        *lock(&self.connects)
     }
 
     /// Since when OpenVPN restarts the tunnel itself (`None`: up, or not connected yet).
@@ -130,9 +152,19 @@ impl BridgeFiles for InProcessFiles {
     fn stop_openvpn(&mut self) {
         (self.0.stop)();
     }
-    /// In memory (`liveness` reads it), never a file.
+    /// In memory (`liveness` reads it), never a file. `None` is a CONNECTED: counted and reported.
     fn tunnel(&mut self, reconnecting_since: Option<u64>) {
         *lock(&self.0.reconnecting_since) = reconnecting_since;
+        if reconnecting_since.is_none() {
+            let n = {
+                let mut c = lock(&self.0.connects);
+                *c = c.saturating_add(1);
+                *c
+            };
+            if let Some(f) = &self.0.connected {
+                f(n);
+            }
+        }
     }
 }
 

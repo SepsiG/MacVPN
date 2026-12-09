@@ -276,7 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_is_20() {
-        assert_eq!(VERSION.trim(), "20");
+    fn version_is_21() {
+        assert_eq!(VERSION.trim(), "21");
     }
 }

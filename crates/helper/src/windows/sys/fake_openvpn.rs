@@ -98,8 +98,13 @@ fn serve(mut s: TcpStream, password: &str, scenario: &str, tap: bool) {
         b"SUCCESS: password is correct\r\n>INFO:OpenVPN Management Interface Version 5 -- type 'help' for more info\r\n\
           >HOLD:Waiting for hold release:0\r\n",
     );
+    // `muted`: OpenVPN 2.7's `--mute` swallowed the completion line (only the management state tells).
     let connected = |s: &mut TcpStream| {
-        say("2026-10-22 10:00:01 Initialization Sequence Completed");
+        if scenario == "muted" {
+            say("2026-10-22 10:00:01 3 variation(s) on previous 20 message(s) suppressed by --mute");
+        } else {
+            say("2026-10-22 10:00:01 Initialization Sequence Completed");
+        }
         let _ = s.write_all(CONNECTED.as_bytes());
     };
     for line in lines {
