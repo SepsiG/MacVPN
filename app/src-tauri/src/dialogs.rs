@@ -35,7 +35,8 @@ async fn receive<T: Send + 'static>(rx: mpsc::Receiver<T>) -> Result<T, String> 
         .map_err(|e| e.to_string())?
 }
 
-/// The files chosen in an open panel on `window` (empty: cancelled).
+/// The files chosen in an open panel on `window` (empty: cancelled). An error when the user chose something the app
+/// cannot read (the platform's [`take_refusal`](macvpn_platform_api::FilePanels::take_refusal)).
 pub async fn choose_files(
     app: &AppHandle,
     state: &AppState,
@@ -58,7 +59,13 @@ pub async fn choose_files(
             }
         })
         .map_err(|e| e.to_string())?;
-    receive(rx).await
+    let paths = receive(rx).await?;
+    if paths.is_empty()
+        && let Some(why) = platform::get().file_panels().take_refusal()
+    {
+        return Err(why);
+    }
+    Ok(paths)
 }
 
 /// The path chosen in a save panel on `window` (`None`: cancelled).

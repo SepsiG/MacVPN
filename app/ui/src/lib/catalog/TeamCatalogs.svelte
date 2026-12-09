@@ -3,7 +3,7 @@
   // subscription's detail, and the dialogs (add, edit source / team key / access token, unsubscribe). The views are
   // `CatalogList`, `CatalogDetail`, `AddCatalog`, `EditDialog` and `UnsubscribeDialog`; this container calls the
   // backend and keeps the outcome of the last refresh per catalog. A typed key or token never stays here: the
-  // dialogs send it and close.
+  // dialogs send it and close. Below the list: the managed folder's "Managed configs" (`ManagedSection`).
   import type { Row } from '../api';
   import Icon from '../Icon.svelte';
   import { i18n, tr } from '../l10n.svelte';
@@ -14,6 +14,7 @@
   import EditDialog, { type EditMode, type EditValue } from './EditDialog.svelte';
   import { activeRows, catalogRows, changesText, refreshLine, type StatusLine } from './status';
   import UnsubscribeDialog from './UnsubscribeDialog.svelte';
+  import ManagedSection from '../manage/ManagedSection.svelte';
 
   let {
     catalogs,
@@ -209,6 +210,7 @@
       onrefreshall={() => refreshAll().catch(console.error)}
       onselect={(id) => (selected = id)}
     />
+    <ManagedSection managedCount={rows.filter((r) => r.catalog?.managed).length} />
   {/if}
 </div>
 
@@ -225,6 +227,7 @@
     hasToken={sub?.hasToken ?? false}
     tokenDropped={e.tokenDropped}
     fileName={e.fileName}
+    fileFirst={e.mode === 'source' && sub?.status === 'sourceNotUsable'}
     busy={e.busy}
     error={e.error}
     onchoosefile={() => chooseFile().catch(console.error)}

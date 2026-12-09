@@ -21,7 +21,7 @@ use crate::catalog::ids::{CatalogItemKind, root_folder_id};
 use crate::catalog::keys::{AdminKey, Fingerprint, PublisherKey, TeamKey};
 use crate::catalog::planner::{LocalCatalog, LocalItem};
 use crate::catalog::selection::{InlineSecret, PublishSelection};
-use crate::catalog::source::{CatalogSource, HttpsUrl, parse_file_source};
+use crate::catalog::source::{CatalogSource, HttpsUrl};
 use crate::collation;
 use crate::date::Date;
 use crate::models::{Connection, SecretField, parse_uuid, uuid_string};
@@ -247,6 +247,9 @@ pub(crate) fn source_value(source: &CatalogSource) -> Option<Value> {
     match source {
         CatalogSource::Https(url) => m.insert("https".into(), Value::String(url.as_str().to_string())),
         CatalogSource::File(path) => m.insert("file".into(), Value::String(path.to_str()?.to_string())),
+        // Stored as written, in the same shape as a file of this OS. Releases before foreign file sources
+        // refuse such a record (and with it the whole subscription list): there is no way back to them.
+        CatalogSource::ForeignFile(text) => m.insert("file".into(), Value::String(text.clone())),
     };
     Some(Value::Object(m))
 }
@@ -259,7 +262,8 @@ pub(crate) fn source_of(v: &Value) -> Option<CatalogSource> {
     if let Some(url) = m.get("https") {
         return HttpsUrl::parse(url.as_str()?).ok().map(CatalogSource::Https);
     }
-    parse_file_source(m.get("file")?.as_str()?).ok().map(CatalogSource::File)
+    // A path of another kind of computer (a backup restored here) is kept: the app asks for the file.
+    CatalogSource::parse_file(m.get("file")?.as_str()?).ok()
 }
 
 fn status_value(s: SubscriptionStatus) -> Value {

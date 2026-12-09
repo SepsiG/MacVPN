@@ -56,6 +56,8 @@ A 2.0 az első WinVPN, amely csatlakozni is tud. A MacVPN 2.0 minden funkciója 
 14. [Biztonsági mentés és visszaállítás](#14-biztonsági-mentés-és-visszaállítás)
 15. [Gyakori kérdések a széfről](#15-gyakori-kérdések-a-széfről)
 16. [Csapatkatalógusok](#16-csapatkatalógusok)
+17. [Felügyelt konfigurációk (rendszergazdáknak)](#17-felügyelt-konfigurációk-rendszergazdáknak) ([Csoportházirend](#173-csoportházirend), [Intune](#174-intune))
+18. [VPN a bejelentkezés előtt (rendszergazdáknak)](#18-vpn-a-bejelentkezés-előtt-rendszergazdáknak) ([Csoportházirend és Intune](#186-csoportházirend-és-intune))
 
 ---
 
@@ -1029,6 +1031,8 @@ Amit a tag a rendszergazdától kap: a **forrás** (egy `https://` cím vagy egy
 
 **Fájlforrás.** Egy hálózati megosztáson (csatlakoztatott meghajtón vagy `\\szerver\megosztás\…` útvonalon) vagy szinkronizált mappában lévő útvonal. Maga a fájl nem lehet link, szabályos fájlnak kell lennie, legfeljebb 8 MB-osnak. Az el nem érhető megosztás, vagy egy éppen le nem tölthető felhőbeli fájl **nem elérhető** állapotot jelent, nem hibát. A fájlt azon az útvonalon válaszd ki, amelyet a tagok számítógépei használnak.
 
+**A fájlforrás egy útvonal ezen a számítógépen.** Macről vagy linuxos gépről visszaállított biztonsági mentés, vagy az ott készült feliratkozási kód annak a gépnek az útvonalát hozza. A visszaállítás ettől még sikerül; a feliratkozásnál **Ezen a számítógépen nem használható** és **A forrás ezen a számítógépen nem használható. Válaszd ki a katalógusfájlt.** áll, és semmi nem töltődik le hozzá. Kattints az üzenet melletti **Fájl kiválasztása…** gombra, és válaszd ki a katalógusfájlt ezen a számítógépen. Ha a beillesztett feliratkozási kódban ilyen útvonal van, ez áll: **Ez a feliratkozás egy másfajta számítógépen lévő fájlra mutat. Válaszd ki a katalógusfájlt ezen a számítógépen.** Ugyanebben az ablakban kattints a **Fájl kiválasztása…** gombra; a csapatkulcs és az ujjlenyomat megmarad.
+
 ### 16.2 A katalógus kapcsolatai
 
 - Minden katalógusnak saját, legfelső szintű mappája van a katalógus nevével és **Csapat** jelvénnyel. Benne vannak a közzétevő mappái és színei.
@@ -1092,3 +1096,185 @@ A tartalék kulcsra váltás tervezett kulcscsere, **nem helyreállítás kompro
 - **Visszaléptetés elleni védelem.** Minden feliratkozás megjegyzi a legutóbb alkalmazott verziót; alacsonyabb verziót figyelmeztetéssel elutasít.
 - **Ellenőrzés, mint importnál.** A katalógus minden configja ugyanazokon a validátorokon megy át, mint egy import, és a kockázatos beállításokhoz minden tag saját jóváhagyása kell. A katalógus nem vihet felhasználói jelszót.
 - **A titkaid.** A csapatkulcs a széfben van, és a teljes mentésben; sosem kerül naplóba. A feliratkozási kód és a csapatkulcs **Másolás** gombja a [10.](#10-biztonsági-megjegyzések) részben leírt védett vágólapot használja.
+
+## 17. Felügyelt konfigurációk (rendszergazdáknak)
+
+A **felügyelt konfigurációkkal** a rendszergazda a már megszokott eszközeivel juttat el VPN-konfigurációkat a gépekre (csoportházirend-beállítások, Intune, SCCM, bejelentkezési szkript). A rendszergazda `.ovpn`, `.conf` vagy `.sstp` fájlokat másol egy olyan mappába, amelyet csak rendszergazda írhat. A WinVPN ezeket magától beolvassa egy csak olvasható **Felügyelt** mappába, követi a fájlok változásait, és törli a kapcsolatokat, ha a fájlok eltűnnek. Nincs aláírás és nincs kulcs: a bizalom abból ered, hogy ki írhatja a mappát (lásd [17.2](#172-ki-írhatja-a-mappát-a-bizalmi-szabály)).
+
+### 17.1 A mappa
+
+A mappa: `C:\ProgramData\WinVPN-Managed\` (`%ProgramData%\WinVPN-Managed`). A **WinVPN szolgáltatás** ([1.3](#13-a-winvpn-szolgáltatás)) hozza létre induláskor, a SYSTEM tulajdonában, teljes hozzáféréssel a SYSTEM és a rendszergazdák (Administrators) számára, és olvasási joggal a felhasználók (Users) számára. Az MSI nem hozza létre. A már létező mappához nem nyúl; ha az nem csak rendszergazdák által írható, a szolgáltatás a `service.log` naplójába ezt írja: **WinVPN-Managed has unsafe permissions; managed configs are ignored**, és nem javítja ki.
+
+- **A közvetlenül a mappában lévő fájlok** a gép minden felhasználójának szólnak.
+- **A `WinVPN-Managed\<felhasználó>\` mappában lévő fájlok** csak az adott felhasználónak. A `<felhasználó>` a windowsos bejelentkezési név tartomány nélkül (`%USERNAME%`); a kis- és nagybetű nem számít. Ide kerül a személyes klienstanúsítványt tartalmazó konfiguráció. Minden felhasználó WinVPN-je csak a közös fájlokat és a saját almappáját olvassa; a többi felhasználó almappáját figyelmen kívül hagyja.
+- Csak a `.ovpn`, `.conf` vagy `.sstp` végű fájlokat olvassa (a kis- és nagybetű mindegy), a típust (OpenVPN, WireGuard, strongSwan, SSTP) pedig úgy ismeri fel, mint importáláskor. Más fájlokat (`ca.crt`, kulcsok, jegyzetek) önmagukban sosem olvas be; a rejtett fájlokat (`.` kezdetű név), a linkeket és csomópontokat (junction), valamint a mélyebb almappákat kihagyja.
+- A konfiguráció által hivatkozott fájlokat (`ca ca.crt`, `cert`, `key`, …) **ugyanabból a mappából** olvassa, és beépíti a konfigurációba, ahogy importáláskor. Ezekre is ugyanaz a bizalmi szabály vonatkozik.
+- Egy fájl legfeljebb **1 MB** lehet, és UTF-8 szövegnek kell lennie.
+- Minden fájlból egy kapcsolat lesz, a fájl kiterjesztés nélküli nevével (`Office.ovpn` → „Office”). Ha egy listában két fájlnak ugyanaz a neve, a második „Office (2)” lesz. A közös fájl és a felhasználó saját fájlja két külön kapcsolat.
+
+### 17.2 Ki írhatja a mappát: a bizalmi szabály
+
+A WinVPN csak olyan mappát és fájlt olvas be, amelyet rendszergazdának nem minősülő felhasználó nem írhatott. **A `WinVPN-Managed` mappától minden fájlig** a tulajdonos csak **Administrators, SYSTEM vagy TrustedInstaller** lehet, és egyetlen jogosultsági bejegyzés sem adhat másnak írási, törlési, jogosultság-módosítási vagy tulajdonjog-átvételi jogot. A felhasználók olvasási joga rendben van. A mappa fölött (`C:\ProgramData`) csak azokat a jogokat tiltja, amelyekkel a `WinVPN-Managed` lecserélhető vagy átnevezhető. Csomópontot (junction) és szimbolikus linket sehol nem fogad el. A konfigurációból hivatkozott fájlokat ugyanígy ellenőrzi.
+
+A szabálynak meg nem felelő mappát **egészében kihagyja**: semmit nem importál belőle, és a korábban belőle létrejött kapcsolatok **változatlanul megmaradnak**, így egy elhibázott jogosultságmódosítás nem vágja el a felhasználókat. A **Felügyelt konfigurációk** kártyán ilyenkor **Állapot: Kihagyva: nem biztonságos jogosultságok** áll, a hibalista pedig megnevezi a mappát: **WinVPN-Managed: Kihagyva: nem csak rendszergazda módosíthatja**. A felhasználó saját almappájánál ugyanez a jelzés; a közös fájlok ilyenkor is szinkronizálódnak, és a felhasználó meglévő felügyelt kapcsolatai megmaradnak. Egy szabálynak meg nem felelő fájlt kihagy és felsorol, a kapcsolata megmarad.
+
+> **Ne hozd létre a mappát egyszerű `mkdir`-rel.** Ha egy rendszergazda kézzel hozza létre a mappát a `C:\ProgramData` alatt (`mkdir`, Fájlkezelő, `New-Item`), az örökli a ProgramData jogosultságait, amelyekkel a felhasználók (Users) fájlokat és mappákat hozhatnak létre benne. A WinVPN az ilyen mappát nem megbízhatónak tekinti, és kihagyja. Hagyd, hogy a WinVPN szolgáltatás hozza létre. Ha már kézzel létrehozták: töröld, és indítsd újra a szolgáltatást (rendszergazdai PowerShellben: `Remove-Item -Recurse C:\ProgramData\WinVPN-Managed; Restart-Service WinVPN`), vagy javítsd ki a jogosultságait ezzel: `icacls.exe "C:\ProgramData\WinVPN-Managed" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"`, utána ezzel: `icacls.exe "C:\ProgramData\WinVPN-Managed" /setowner "*S-1-5-32-544"` (a tulajdonos csak Administrators vagy SYSTEM lehet).
+
+**A felhasználói almappának saját jogosultság kell.** A `WinVPN-Managed` alatt létrehozva minden felhasználó (Users) olvasási jogát örökli, így a gép bármely felhasználója elolvashatná a benne lévő privát kulcsot. Minden felhasználói almappára futtasd le ezt, rendszergazdaként vagy SYSTEM-ként:
+
+```
+icacls.exe "C:\ProgramData\WinVPN-Managed\<felhasználó>" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "<TARTOMÁNY>\<felhasználó>:(OI)(CI)RX"
+```
+
+A `*S-1-5-18` a SYSTEM, a `*S-1-5-32-544` a rendszergazdák csoportja (a fenti `*S-1-5-32-545` a Users); a SID-ek a Windows minden nyelvén működnek, a nevek (magyar Windowson például „Rendszergazdák”) nem. A sor eltávolítja az örökölt bejegyzéseket, és csak a SYSTEM-nek, a rendszergazdáknak és a `<felhasználó>`-nak ad hozzáférést, a mappában már ott lévő fájlokra is. PowerShellben mindig `icacls.exe`-t írj, kiterjesztéssel.
+
+### 17.3 Csoportházirend
+
+A gépekhez vagy felhasználókhoz csatolt csoportházirend-objektumban (GPO) a **Group Policy Preferences → Files** elemet használd (a menüpontok az angol nyelvű szerkesztő szerint):
+
+- **Közös konfigurációk:** **Computer Configuration → Preferences → Windows Settings → Files → New → File**. Művelet (**Action**): **Replace**, forrás (**Source file(s)**): `\\szerver\megosztás\vpn\Office.ovpn`, cél (**Destination file**): `C:\ProgramData\WinVPN-Managed\Office.ovpn`.
+- **Felhasználónkénti konfiguráció:** **User Configuration → Preferences → Windows Settings → Files → New → File**. Művelet: **Replace**, forrás: `\\szerver\megosztás\vpn\%LogonUser%.ovpn`, cél: `C:\ProgramData\WinVPN-Managed\%LogonUser%\Company.ovpn`. A **Common** fülön a **Run in logged-on user's security context** maradjon kikapcsolva: így az elem SYSTEM-ként fut, amely írhatja a mappát (a felhasználó nem). Az **Item-level targeting** (például egy biztonsági csoportra) nem kötelező.
+- A SYSTEM a **számítógépfiókkal** éri el a megosztást, ezért a megosztásnak és a fájloknak a gépek számára olvashatónak kell lenniük (például `Domain Computers`: olvasás), az egyes `<felhasználó>.ovpn` fájlok pedig a megosztáson se legyenek másnak olvashatók.
+- **A felhasználói almappa jogosultságai:** a Files elem ezeket nem tudja beállítani. Futtasd a [17.2](#172-ki-írhatja-a-mappát-a-bizalmi-szabály) `icacls.exe` sorát SYSTEM-ként, például ugyanabban a GPO-ban egy azonnali feladattal (**User Configuration → Preferences → Control Panel Settings → Scheduled Tasks → New → Immediate Task (At least Windows 7)**, felhasználó: `NT AUTHORITY\System`, program: `icacls.exe`, a `<TARTOMÁNY>\<felhasználó>` helyén `%LogonDomain%\%LogonUser%`, az útvonalban `%LogonUser%`). Amíg ez le nem futott, az almappát a gép minden felhasználója olvashatja.
+
+Egy konfiguráció visszavonásához állítsd az elem műveletét **Delete**-re (vagy töröld a fájlt). Az összes visszavonásához töröld a fájlokat vagy a mappát.
+
+### 17.4 Intune
+
+Használj PowerShell-platformszkriptet (**Devices → Scripts and remediations → Platform scripts**) ezekkel a beállításokkal: **Run this script using the logged on credentials: No** (így SYSTEM-ként fut) és **Run script in 64 bit PowerShell Host: Yes**. Ugyanez a szkript Remediations-szkriptként vagy egy Win32-alkalmazás telepítőparancsaként is működik; ezek később újra lefutnak.
+
+```powershell
+# SYSTEM-ként fut.
+$root = Join-Path $env:ProgramData 'WinVPN-Managed'
+if (-not (Test-Path $root)) { exit 1 }   # a WinVPN szolgáltatás még nem hozta létre
+$account = (Get-CimInstance Win32_ComputerSystem).UserName   # a bejelentkezett felhasználó: "<TARTOMÁNY>\<felhasználó>"
+if (-not $account) { exit 0 }            # senki nincs bejelentkezve
+$user = $account.Split('\')[-1]
+$folder = Join-Path $root $user
+New-Item -ItemType Directory -Path $folder -Force | Out-Null
+icacls.exe $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${account}:(OI)(CI)RX" | Out-Null
+Copy-Item "\\szerver\megosztás\vpn\$user.ovpn" (Join-Path $folder 'Company.ovpn') -Force
+```
+
+A szkript leáll, ha a `WinVPN-Managed` még nem létezik, mert az általa létrehozott mappa a ProgramData jogosultságait örökölné, és a WinVPN kihagyná (lásd [17.2](#172-ki-írhatja-a-mappát-a-bizalmi-szabály)). Közös konfigurációhoz elég egy `Copy-Item` a `$root` mappába. A forrás bármi lehet, amit a SYSTEM olvasni tud: a számítógépfiók számára olvasható megosztás, vagy egy Win32-alkalmazáscsomagba tett fájlok.
+
+### 17.5 Amit a felhasználók látnak
+
+- A Kapcsolatok ablakban és a popoverben a felügyelt kapcsolatok egy legfelső szintű **Felügyelt** mappában vannak, mindegyik **Felügyelt** jelvénnyel (súgószöveg: **A szervezeted kezeli**).
+- **Csak olvashatók**, mint a csapatkatalógus kapcsolatai ([16.2](#162-a-katalógus-kapcsolatai)): a név, a konfiguráció és a mappa nem módosítható, a szerkesztőben **A szervezeted kezeli** áll. A felhasználó csatlakozhat, kitűzheti és sorba rendezheti őket, saját színt adhat nekik, és a **Másolat saját kapcsolatként…** paranccsal szerkeszthető másolatot készíthet, amelyet a későbbi változások nem érintenek. A kockázatos beállításokat ([7.7](#77-nem-engedélyezett-direktíva--tiltott-direktíva)) minden felhasználó maga jelöli be a szerkesztőben, és ha a konfiguráció változik, újra rákérdez.
+- **A jelszót az első csatlakozáskor kéri.** A felügyelt konfiguráció sosem hordozza a felhasználó titkait: az `auth-user-pass <fájl>` és az `askpass <fájl>` sorból kimarad a fájlnév, és a fájlt nem olvassa be. A WinVPN az első csatlakozáskor kéri a felhasználónevet és a jelszót (és a privát kulcs jelszavát), a **Mentés a széfbe** pedig a felhasználó saját széfjébe menti őket. A fájl változásakor is megmaradnak.
+- **A Felügyelt konfigurációk kártya:** Kapcsolatok ablak → **Csapatkatalógusok** → **Felügyelt konfigurációk**. Mutatja a **Mappa**, a **Saját mappa**, az **Állapot** (**Használatban**, **Kihagyva: nem biztonságos jogosultságok**, **Nem olvasható** vagy **Nincs**), a **Legutóbbi szinkronizálás** és a **Kapcsolatok** sort, alattuk pedig a kihagyott fájlokat, soronként egy **fájl: ok** formában. A **Szinkronizálás most** azonnal beolvassa a mappát. Ha nincs felügyelt kapcsolat és nincs mappa, a kártya helyén egyetlen sor áll: **Ezen a gépen nincs felügyelt mappa**.
+
+### 17.6 Változások, törlések és hibák
+
+**Mikor olvassa be a WinVPN a mappát:** induláskor, amikor a mappa vagy a felhasználó almappája változik (fájlrendszer-események; a 2 másodpercen belüli változások egynek számítanak, így egy GPO vagy az Intune több fájlt másoló lépése egyetlen szinkronizálás), amikor a gép felébred alvásból, biztonsági mentés visszaállítása után, nyelvváltáskor és a **Szinkronizálás most** gombra. Időközönkénti lekérdezés nincs. Zárolt széf mellett semmi nem változik: a szinkronizálás a feloldás után azonnal lefut. A szolgáltatás minden gépen létrehoz egy üres `WinVPN-Managed` mappát; az üres mappából nem lesz semmi, így felügyelt konfiguráció nélkül a felhasználók nem látnak **Felügyelt** mappát.
+
+- **Új fájl:** új kapcsolat jön létre.
+- **Módosított fájl:** a kapcsolata frissül. A már felépült kapcsolat azokkal a beállításokkal fut tovább, amelyekkel elindult; az új konfigurációt a következő csatlakozástól használja. A kapcsolat megtartja a kitűzését, a sorrendbeli helyét és a mentett jelszavát, mert a fájl neve és helye azonosítja. A fájl **átnevezése** törlésnek és új fájlnak számít: az új kapcsolat ezek nélkül indul.
+- **Törölt fájl:** a kapcsolata törlődik. A felépült kapcsolat fennmarad, mellette ez áll: **Törölve a felügyelt mappából — a bontás után eltűnik**, és a bontás után törlődik.
+- **Üres vagy törölt mappa:** minden felügyelt kapcsolat törlődik (a felépültek a bontás után), a **Felügyelt** mappával együtt.
+- **A fájlokat egyenként cseréld vagy frissítsd; a mappát ne töröld és hozd létre újra.** Ha a mappa akár csak egy pillanatra is hiányzik, minden felügyelt kapcsolat törlődik, a mentett jelszavával együtt.
+- **Hibás fájl** (tiltott direktíva, hiányzó vagy a bizalmi szabálynak meg nem felelő hivatkozott fájl, ismeretlen típus, 1 MB-nál nagyobb, nem UTF-8, nem olvasható): a kártya hibalistájában megjelenik, például **Office.ovpn: A fájl nagyobb 1 MB-nál**. A többi fájl ettől még szinkronizálódik, a hibás fájl kapcsolata pedig, ha volt, változatlan marad.
+- **A `management` sorokat** (például az OpenVPN GUI bejelentkezés előtti profiljaiból) importáláskor megjegyzéssé alakítja, ahogy a kézi importnál: a WinVPN a saját management-felületével futtatja az OpenVPN-t.
+- **Nem olvasható mappa** (**Állapot: Nem olvasható**): semmi nem változik, amíg újra olvasható nem lesz.
+
+A felügyelt kapcsolatok a csapatkatalógus-feliratkozásokhoz hasonlóan bekerülnek a biztonsági mentésbe. Visszaállítás után a WinVPN azonnal szinkronizál, így a kapcsolatok annak a gépnek a mappáját követik, amelyre visszaállítottad őket.
+
+## 18. VPN a bejelentkezés előtt (rendszergazdáknak)
+
+A **bejelentkezés előtti VPN-nel** a felhasználó már a Windows bejelentkezési képernyőjén csatlakozhat egy VPN-hez, mielőtt belépne a Windowsba. Olyan gépekhez való, amelyeknek a bejelentkezéshez kell a céges hálózat: ha egy tartományi fiók jelszava megváltozott, ha valaki először jelentkezik be egy új gépen, vagy ha a csoportházirendnek és a bejelentkezési szkripteknek el kell érniük a tartományvezérlőket. A konfigurációkat a rendszergazda teszi egy olyan mappába, amelyet csak rendszergazdák olvashatnak; a felhasználók nem adhatnak hozzá és nem módosíthatnak semmit. Csak OpenVPN-konfiguráció használható.
+
+### 18.1 Bekapcsolás
+
+A bejelentkezés előtti VPN az MSI választható része, alapból ki van kapcsolva. Az `ADDLOCAL=ALL` kapcsolja be (rendszergazdaként). Ez első telepítésnél és olyan gépen is működik, ahol a WinVPN már telepítve van (a telepített verzió MSI-jével vagy egy újabbal):
+
+```powershell
+msiexec.exe /i WinVPN-<verzió>-x64.msi ADDLOCAL=ALL
+```
+
+A `PRELOGON=1` is bekapcsolja, de csak első telepítésnél, vagy ha a WinVPN 2.1.16-os vagy régebbi verziójáról frissítesz (ezekben még nincs bejelentkezés előtti VPN). Ha a telepített WinVPN-ben már választható a bejelentkezés előtti VPN, és ki maradt kapcsolva, a frissítés `PRELOGON=1`-gyel is kikapcsolva hagyja: használd az `ADDLOCAL=ALL`-t.
+
+A frissítések megtartják a beállítást, a WinVPN saját frissítései is. Kikapcsolás: `msiexec.exe /i WinVPN-<verzió>-x64.msi REMOVE=PreLogon`. A WinVPN eltávolítása is kikapcsolja. Ha a bejelentkezési képernyő épp betöltve tartotta a szolgáltatót, a Windows a következő újraindításkor cseréli vagy törli a fájlt.
+
+A telepítő a `C:\Program Files\WinVPN\WinVPNPLAP.dll` fájlt bejelentkezés előtti hozzáférés-szolgáltatóként (PLAP) regisztrálja. A bejelentkezési képernyő csak induláskor tölti be a szolgáltatóit, ezért a **WinVPN bejelentkezés előtti VPN** csempe **újraindítás után** jelenik meg, vagy akkor, ha senki sincs bejelentkezve a gépre (minden felhasználó kijelentkezett). A zárolási képernyőn és a **Felhasználóváltásnál** soha nem látszik.
+
+### 18.2 A mappa
+
+A konfigurációk helye `C:\ProgramData\WinVPN-Managed\prelogon\`. A mappát a **WinVPN szolgáltatás** hozza létre induláskor, de csak akkor, ha maga a `WinVPN-Managed` rendben van ([17.2](#172-ki-írhatja-a-mappát-a-bizalmi-szabály)). Minden gépen létrehozza, akár be van kapcsolva a bejelentkezés előtti VPN, akár nincs. A mappa tulajdonosa a SYSTEM, a SYSTEM-nek és az Administrators csoportnak teljes joga van, **másnak semmilyen**: a `WinVPN-Managed`-del ellentétben a felhasználók olvasni sem tudják, mert a konfigurációkban a cég CA-ja, TLS-kulcsai és klienstanúsítványai is lehetnek.
+
+Ha magad hozod létre a mappát, adj neki ugyanilyen jogokat (rendszergazdai PowerShellben):
+
+```powershell
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /setowner "*S-1-5-18"
+```
+
+Meglévő mappát a szolgáltatás soha nem javít ki. Ha a mappa nem valódi mappa (hanem szimbolikus hivatkozás vagy csatlakozási pont), ha nem a SYSTEM vagy az Administrators a tulajdonosa, vagy ha más is olvashatja vagy módosíthatja, a szolgáltatás az egész mappát figyelmen kívül hagyja, a naplójába ezt írja: **the pre-logon folder has unsafe permissions; pre-logon configs are ignored**, a csempén pedig csak ennyi áll: **A bejelentkezés előtti mappa jogosultságai nem biztonságosak**.
+
+**Minden fájlt külön is ellenőriz.** A mappába *áthelyezett* fájl (`Move-Item`, vagy áthúzás a Fájlkezelőben ugyanazon a meghajtón) megtartja a korábbi helyének jogait, például egy felhasználó Letöltések mappájáét. Mivel minden fiók átléphet olyan mappákon, amelyeket nem olvashat, egy ilyen fájl a teljes elérési útjával megnyitható lenne. Ezért a szolgáltatás **kihagy minden fájlt, amelyet a SYSTEM-en és az Administrators csoporton kívül más is olvashat**, vagy amelynek egy felhasználó a tulajdonosa; a mappa többi konfigurációja ettől még megjelenik. Inkább *másold* a fájlokat a mappába (`Copy-Item`, csoportházirend, Intune): a másolat a mappa jogait kapja. Egy áthelyezett fájl javítása:
+
+```powershell
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /reset
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /setowner "*S-1-5-32-544"
+```
+
+A `prelogon` foglalt név a `WinVPN-Managed` mappában: soha nem lesz egy felhasználó saját felügyelt mappája (egy `prelogon` nevű Windows-felhasználóé sem), és a fájljai soha nem jelennek meg a felhasználók **Felügyelt** kapcsolatai között ([17](#17-felügyelt-konfigurációk-rendszergazdáknak)).
+
+### 18.3 Mi kerülhet bele
+
+- **Csak OpenVPN-konfiguráció**: `.ovpn` vagy `.conf` végű fájl, amelyet a WinVPN OpenVPN-konfigurációnak ismer fel, legfeljebb 1 MB, UTF-8, ahogy a [17.1](#171-a-mappa) pontban. A rejtett fájlokat, az almappákat és a hivatkozásokat figyelmen kívül hagyja.
+- **A konfiguráció által hivatkozott fájlok** (`ca`, `cert`, `key`, `tls-crypt`, …) ugyanabban a mappában legyenek, és ugyanazokon az ellenőrzéseken menjenek át.
+- **Kockázatos direktíva nem lehet benne** ([7.7](#77-nem-engedélyezett-direktíva--tiltott-direktíva)). Az alkalmazásban a felhasználó egy kapcsolatnál engedélyezhet ilyet, a bejelentkezési képernyőn senki, ezért az ilyen konfiguráció kimarad.
+- **A hitelesítőadat-fájlokat figyelmen kívül hagyja**: az `auth-user-pass creds.txt` sorból kimarad a fájlnév, a felhasználónevet és a jelszót a felhasználó írja be.
+- **Böngészős bejelentkezés** (OpenVPN `WEB_AUTH`) a bejelentkezési képernyőn nem lehetséges. Ha a szerver ezt kéri, a kísérlet ezzel ér véget: **Webes bejelentkezés nem érhető el a bejelentkezési képernyőn**.
+
+A nem használható fájl **üzenet nélkül kimarad a csempéről**. Az ok a szolgáltatás naplójába kerül (`C:\ProgramData\WinVPN\service.log`), `pre-logon:` kezdetű sorként, a bejelentkezési képernyő nyelvén, például `pre-logon: Home.conf: A bejelentkezési képernyőn csak OpenVPN-configok használhatók` vagy `pre-logon: Office.ovpn: A bejelentkezési képernyőn nem engedélyezett: script-security`. Ha egyetlen konfiguráció sem használható, csempe sincs.
+
+Minden konfiguráció egy csempe, a fájl kiterjesztés nélküli nevével (`Office.ovpn` → „Office”). A csempe csak azt kérdezi, ami a konfigurációhoz kell: a felhasználónevet és a jelszót (`auth-user-pass`), a privát kulcs jelszavát (titkosított kulcsnál), és egy **Egyszer használatos kód** mezőt, ha a konfigurációban `static-challenge` sor van (a kihívás szövege a nyíl fölött látszik).
+
+### 18.4 Használat
+
+1. A bejelentkezési képernyőn kattints a **Hálózati bejelentkezés** gombra (jobbra lent; a Windows akkor mutatja, ha bejelentkezés előtti hozzáférés-szolgáltató van telepítve).
+2. Válaszd ki a konfiguráció csempéjét, töltsd ki a mezőket, és nyomd meg a nyilat. A csempén **Csatlakozás…** áll.
+3. Ha a szerver csatlakozás közben kódot kér (dinamikus kihívás, MFA), megjelenik egy **Egyszer használatos kód** mező a szerver szövegével. Írd be a kódot, és nyomd meg újra a nyilat. Ha a kódot nem fogadja el, a mező megmarad, és a csempe megmondja, miért.
+4. **Csatlakozva. Most már bejelentkezhetsz a Windowsba.** A Windows visszatér a bejelentkezési csempékhez: jelentkezz be a szokásos módon.
+
+Ha a csatlakozás nem sikerül (rossz jelszó, nem válaszoló szerver), a csempe kiírja az okát, a mezők megmaradnak, és újra lehet próbálni. Egy kísérlet legfeljebb 60 másodpercig tart (a kód beírásának ideje nem számít bele), utána ezzel áll le: **A csatlakozási kísérlet túllépte az időkorlátot**. A **Mégse** gomb leállítja a kísérletet.
+
+Egyszerre csak egy bejelentkezés előtti kapcsolat futhat. Amíg fut, a saját csempéjén ez áll: **Csatlakozva. Most már bejelentkezhetsz a Windowsba. A nyílra kattintva bonthatod.**, a többi csempén pedig: **Már fut egy bejelentkezés előtti kapcsolat. A nyílra kattintva bonthatod.** A bejelentkezési képernyőn csak a nyíl bontja a futó kapcsolatot: egy csempe megnyitása soha.
+
+Ha a csempén **A WinVPN szolgáltatás nem érhető el** áll, a szolgáltatás még nem indult el, vagy leállt. Induláskor a csempe néhány másodperc múlva újra megkérdezi. A jelszavas bejelentkezés ettől függetlenül működik.
+
+### 18.5 Bejelentkezés után
+
+A kapcsolat bejelentkezéskor megmarad, és a bejelentkező felhasználóé lesz: ahhoz kerül, aki elsőként jelentkezik be azon a bejelentkezési képernyőn, ahonnan indult. A WinVPN-ben külön sorként látszik a mappák fölött, a konfiguráció nevével és **Bejelentkezés előtti** típussal. A Kapcsolatok ablakban látszik az állapota, a forgalma és a naplója, a **Bontás** gomb (vagy a kapcsoló a felugró ablakban) bontja; az alkalmazásból nem szerkeszthető, és nem is csatlakoztatható újra. Akkor bomlik, ha ez a felhasználó kijelentkezik, ha bontják, vagy ha a WinVPN szolgáltatás leáll. A gép többi felhasználója soha nem látja.
+
+### 18.6 Csoportházirend és Intune
+
+**Bekapcsolás.** A WinVPN-t `ADDLOCAL=ALL`-lal telepítsd, új gépeken és frissítésnél egyaránt (a `PRELOGON=1` csak első telepítésnél működik, lásd [18.1](#181-bekapcsolás)):
+
+- **Intune:** add hozzá az MSI-t **Line-of-business app**-ként, és a **Command-line arguments** mezőbe írd be: `ADDLOCAL=ALL`; vagy telepítsd Win32 appból ezzel: `msiexec.exe /i WinVPN-<verzió>-x64.msi ADDLOCAL=ALL /qn`.
+- **Csoportházirend:** a szoftvertelepítés (Software Installation) nem tud tulajdonságot átadni az MSI-nek; használj számítógép-indítási szkriptet (vagy a saját telepítőeszközödet), amely ezt futtatja: `msiexec.exe /i "\\server\share\WinVPN-<verzió>-x64.msi" ADDLOCAL=ALL /qn`.
+
+**A konfigurációk kiosztása.** A felügyelt konfigurációkhoz hasonlóan ([17.3](#173-csoportházirend), [17.4](#174-intune)) SYSTEM-ként másold a fájlokat:
+
+- **Csoportházirend:** **Computer Configuration → Preferences → Windows Settings → Files → New → File**. Action **Replace**, **Source file(s)** `\\server\share\vpn\prelogon\Office.ovpn`, **Destination file** `C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn`. Minden fájlhoz egy elem kell, a konfiguráció által hivatkozott fájlokhoz (`ca.crt`, …) is. A megosztást a számítógépfiókoknak olvasniuk kell tudni (például `Domain Computers`: Read), a felhasználóknak viszont ne, mert a fájlokban a cég kulcsai vannak.
+- **Intune:** PowerShell platformszkript, **Run this script using the logged on credentials: No** és **Run script in 64 bit PowerShell Host: Yes** beállítással:
+
+```powershell
+# SYSTEM-ként fut.
+$dir = Join-Path $env:ProgramData 'WinVPN-Managed\prelogon'
+if (-not (Test-Path $dir)) { exit 1 }   # a WinVPN szolgáltatás még nem hozta létre
+Copy-Item '\\server\share\vpn\prelogon\*' $dir -Force
+```
+
+A szkript leáll, ha a mappa még nem létezik: egy általa létrehozott mappa a `WinVPN-Managed` jogait örökölné, amelyet a felhasználók olvashatnak, így a szolgáltatás figyelmen kívül hagyná. A `Copy-Item` (a `Move-Item`-mel ellentétben) a mappa jogait adja a fájloknak.
+
+Egy konfiguráció visszavonásához töröld a fájlját. A bejelentkezési képernyő minden alkalommal beolvassa a mappát, amikor a csempéket mutatja.
+
+### 18.7 Korlátok és hibakeresés
+
+- A szolgáltató a bejelentkezési képernyőn belül fut. Kicsi, soha nem akadályozza a jelszavas bejelentkezést, és csak akkor fut, ha egy rendszergazda bekapcsolja.
+- Hogy a **tartományi bejelentkezés** működik-e a VPN-en át, a hálózaton múlik: a tartományvezérlőknek és a DNS-neveiknek elérhetőnek kell lenniük az alagúton át. Először egy tesztgépen próbáld ki.
+- **Újraindítás után nincs csempe:** nézd meg, hogy telepítve van-e a funkció (létezik-e a `C:\Program Files\WinVPN\WinVPNPLAP.dll`), van-e használható konfiguráció a mappában, és mit írnak a `pre-logon:` sorok a `C:\ProgramData\WinVPN\service.log` fájlban.
+- A szolgáltatás naplója minden kísérletet (`pre-logon: Office up`, `… failed`, `… cancelled`) és a bejelentkezéskori átadást (`pre-logon connection handed over to the signed-in user`) is rögzíti. A kapcsolat saját OpenVPN-naplója bejelentkezés után az alkalmazás naplónézetében látszik, vagy a `C:\ProgramData\WinVPN\logs` mappában ([6](#6-debug-mód-és-a-napló)).

@@ -9,6 +9,7 @@
   import DuplicateDialog from './DuplicateDialog.svelte';
   import Sheet from './Sheet.svelte';
   import TeamBadge from './TeamBadge.svelte';
+  import { outdatedText, removalText } from './status';
 
   let {
     id,
@@ -49,8 +50,8 @@
 
 <div class="team-bar">
   <div class="line">
-    <TeamBadge name={badge.name} />
-    <span class="managed">{badge.name}</span>
+    <TeamBadge name={badge.name} managed={badge.managed} />
+    <span class="managed">{badge.managed ? tr('Managed by your organisation') : badge.name}</span>
     <span class="spacer"></span>
     {#if native}
       <button class="install-profile" disabled={installing} onclick={() => install().catch(console.error)}>{tr('Install profile')}</button>
@@ -58,11 +59,11 @@
     <button class="duplicate-personal" onclick={() => (duplicating = true)}><Icon name="copy" />{tr('Duplicate as personal connection…')}</button>
   </div>
   {#if badge.pendingRemoval}
-    <p class="note removal" role="note"><Icon name="warning" /><span>{tr('Removed from the team catalog — disappears after you disconnect')}</span></p>
+    <p class="note removal" role="note"><Icon name="warning" /><span>{removalText(badge.managed)}</span></p>
   {/if}
   {#if badge.profileOutdated}
     <div class="note outdated" role="note">
-      <Icon name="warning" /><span>{tr('The team catalog changed this connection: reinstall its profile')}</span>
+      <Icon name="warning" /><span>{outdatedText(badge.managed)}</span>
       <button class="profile-installed" onclick={() => (confirming = true)}>{tr('I installed it')}</button>
     </div>
   {/if}

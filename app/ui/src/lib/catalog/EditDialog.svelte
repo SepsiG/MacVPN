@@ -21,6 +21,7 @@
     hasToken = false,
     tokenDropped = false,
     fileName = null,
+    fileFirst = false,
     busy = false,
     error = null,
     onchoosefile,
@@ -35,6 +36,8 @@
     tokenDropped?: boolean;
     /// The file chosen for a file source.
     fileName?: string | null;
+    /// The source edit starts on the file (the current file source is a path of another kind of computer).
+    fileFirst?: boolean;
     busy?: boolean;
     error?: string | null;
     onchoosefile: () => void;
@@ -42,7 +45,9 @@
     oncancel: () => void;
   } = $props();
 
-  let sourceKind = $state<'https' | 'file'>('https');
+  // The dialog is mounted per edit: the initial kind is all it takes from the prop.
+  // svelte-ignore state_referenced_locally
+  let sourceKind = $state<'https' | 'file'>(fileFirst ? 'file' : 'https');
   let url = $state('');
   let teamKey = $state('');
   let token = $state('');

@@ -61,6 +61,8 @@ export type Row = RowState & {
   certificateWarning?: string;
   /// The connection's DNS hint (fallback, failing, no DNS; on macOS also an outdated root layer).
   dnsNote?: string;
+  /// WinVPN's pre-logon connection row (started on the Windows sign-in screen): read-only, never in the tree.
+  prelogon?: boolean;
 };
 
 /// The administrator steps an error offers (WinVPN 2c; each runs after a UAC confirmation).
@@ -650,6 +652,8 @@ export interface CredentialMatch {
 export interface ViewModel {
   language: 'en' | 'hu';
   rows: Row[];
+  /// WinVPN's pre-logon connection, shown first and apart from `rows`/`tree`. Absent when there is none.
+  prelogon?: Row;
   /// The folder tree over `rows` (every folder and item, collapsed folders' contents included).
   tree: TreeRow[];
   /// Folders can be edited (otherwise every item is at the top level).

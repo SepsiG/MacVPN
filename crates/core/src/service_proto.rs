@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 /// The service's endpoint.
 pub const PIPE_NAME: &str = r"\\.\pipe\WinVPN";
 /// The protocol and service version: the app requires exactly this one (the MSI installs both together).
-pub const SERVICE_VERSION: u32 = 2;
+pub const SERVICE_VERSION: u32 = 3;
 /// The first service version that applies the connections' DNS settings ([`DNS_CHECK`], [`DNS_APPLY`],
 /// [`DNS_RELEASE`], the `dns-*` lines of `up` and the `dns` key of `status`).
 pub const DNS_SERVICE_VERSION: u32 = 2;
@@ -305,6 +305,24 @@ impl DnsApply {
         Some(DnsApply { request: DnsRequest::from_frame_lines(&rest)?, luid: luid?, tunnel: tunnel? })
     }
 }
+
+// MARK: - Pre-logon (service version 3)
+
+/// The first service version with the pre-logon requests (spec `2026-12-09-win-prelogon-design.md`, 3.2). They
+/// are accepted only from the sign-in screen's credential provider (SYSTEM); anyone else gets the usage error.
+pub const PRELOGON_SERVICE_VERSION: u32 = 3;
+/// `prelogon-list`: the trusted configs of the pre-logon folder with the fields each one needs.
+pub const PRELOGON_LIST: &str = "prelogon-list";
+/// `prelogon-up <file-id>`: starts that config; the body holds the secret lines. Blocks like `up`.
+pub const PRELOGON_UP: &str = "prelogon-up";
+/// `prelogon-status`: the pre-logon connection's state as one line.
+pub const PRELOGON_STATUS: &str = "prelogon-status";
+/// `prelogon-respond`: the MFA answer (`response=<code>` in the body).
+pub const PRELOGON_RESPOND: &str = "prelogon-respond";
+/// `prelogon-down`: cancels the attempt or takes the connection down.
+pub const PRELOGON_DOWN: &str = "prelogon-down";
+/// Every pre-logon request name.
+pub const PRELOGON_REQUESTS: [&str; 5] = [PRELOGON_LIST, PRELOGON_UP, PRELOGON_STATUS, PRELOGON_RESPOND, PRELOGON_DOWN];
 
 // MARK: - engine updates (2b plan, "As built (fix4)")
 

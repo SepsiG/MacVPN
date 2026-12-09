@@ -122,11 +122,11 @@ fn framed(config: &str, secrets: &str) -> Vec<u8> {
 }
 
 fn alice() -> Caller {
-    Caller { sid: "S-1-5-21-1-2-3-1001".into() }
+    Caller { sid: "S-1-5-21-1-2-3-1001".into(), session: None }
 }
 
 fn bob() -> Caller {
-    Caller { sid: "S-1-5-21-1-2-3-1002".into() }
+    Caller { sid: "S-1-5-21-1-2-3-1002".into(), session: None }
 }
 
 fn err(r: &macvpn_core::service_proto::Response) -> String {
@@ -598,6 +598,7 @@ fn traffic_answers_only_the_owner() {
         assert_eq!((r.code, r.stdout.len()), (1, 0));
         let usage = s.handle(&alice(), &req(&["nonsense"], b""));
         assert_eq!(usage.code, 2);
-        assert!(err(&usage).ends_with("| liveness <id> | traffic <id>"), "{}", err(&usage));
+        assert!(err(&usage).contains("| liveness <id> | traffic <id> |"), "{}", err(&usage));
+        assert!(err(&usage).ends_with("| prelogon-respond | prelogon-down"), "{}", err(&usage));
     });
 }

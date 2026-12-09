@@ -220,6 +220,11 @@ impl HelperClient for ServiceClient {
         self.call(&refs, &body, UP_TIMEOUT).map(|_| ())
     }
 
+    /// The WinVPN Service hands a sign-in screen connection to the user who signs in (pre-logon VPN).
+    fn may_report_prelogon(&self) -> bool {
+        true
+    }
+
     /// The service answers `version` with [`proto::DNS_SERVICE_VERSION`] or newer.
     fn dns_supported(&self) -> bool {
         self.exchange(&["version"], b"", QUICK_TIMEOUT).is_ok_and(|r| engine::takes_dns(r.code, &r.stdout))

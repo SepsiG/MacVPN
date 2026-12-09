@@ -136,3 +136,15 @@ test('a catalog file opened from Finder preselects the file source, never the ke
   assert.equal(canCheck({ ...form, teamKey: KEY_SYMBOLS, fingerprint: FINGERPRINT }), true);
   assert.deepEqual(previewInput({ ...form, teamKey: KEY_SYMBOLS, fingerprint: FINGERPRINT }).chosenFile, true);
 });
+
+test('a subscription string whose file is on another kind of computer needs the file chosen here', () => {
+  const pasted = {
+    ...emptyForm(),
+    subscription: 'macvpn-sub:x',
+    parsed: { kind: 'file' as const, source: 'team.macvpncatalog', fingerprint: FINGERPRINT, foreignFile: true },
+  };
+  assert.ok(!canCheck(pasted), 'no file chosen on this computer yet');
+  const chosen = { ...pasted, fileName: 'team.macvpncatalog' };
+  assert.ok(canCheck(chosen));
+  assert.deepEqual(previewInput(chosen), { subscription: 'macvpn-sub:x', url: null, chosenFile: true, teamKey: null, fingerprint: null, token: null });
+});

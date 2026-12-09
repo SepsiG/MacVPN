@@ -188,7 +188,7 @@ jobs:
       # trust test a UAC prompt: they stay ignored (scripts/ignored-everywhere.txt; docs/manual-test-checklist.md
       # runs them at the desktop).
       - name: cargo test (the Windows test set, the app included)
-        run: CI=1 cargo test --locked --target x86_64-pc-windows-msvc -p macvpn-core -p macvpn-app-core -p macvpn-platform-api -p macvpn-platform-win -p macvpn-helper -p macvpn-winsys -p macvpn-control-client -p macvpn-app --lib --tests --no-fail-fast
+        run: CI=1 cargo test --locked --target x86_64-pc-windows-msvc -p macvpn-core -p macvpn-app-core -p macvpn-platform-api -p macvpn-platform-win -p macvpn-helper -p macvpn-winsys -p macvpn-plap -p macvpn-control-client -p macvpn-app --lib --tests --no-fail-fast
       - name: Ignored tests are the same on every OS
         run: scripts/check-ignored.sh --target x86_64-pc-windows-msvc
   msi:
@@ -281,23 +281,26 @@ jobs:
           cache-bin: "false"
       - name: OpenVPN Community (the pinned MSI with DCO and TAP-Windows6, decision 4)
         run: scripts/ci-install-openvpn.sh
-      - name: Install WinVPN (the x64 MSI of job msi)
+      # PRELOGON=1: the optional pre-logon provider too (its registration is checked below).
+      - name: Install WinVPN (the x64 MSI of job msi, with the PreLogon feature)
         run: |
           (cd dist/windows && sha256sum -c WinVPN-*-x64.msi.sha256)
           MSI=$(ls dist/windows/WinVPN-*-x64.msi)
-          MSYS_NO_PATHCONV=1 msiexec.exe /i "$(cygpath -w "$MSI")" /qn /norestart /l*v "$(cygpath -w "$RUNNER_TEMP/winvpn-install.log")"
+          MSYS_NO_PATHCONV=1 msiexec.exe /i "$(cygpath -w "$MSI")" PRELOGON=1 /qn /norestart /l*v "$(cygpath -w "$RUNNER_TEMP/winvpn-install.log")"
           for _ in $(seq 30); do
             MSYS_NO_PATHCONV=1 sc.exe query WinVPN | grep -q RUNNING && break
             sleep 1
           done
           MSYS_NO_PATHCONV=1 sc.exe qc WinVPN
           MSYS_NO_PATHCONV=1 sc.exe query WinVPN | grep -q RUNNING || { echo "the WinVPN service is not running"; exit 1; }
+          test -f "/c/Program Files/WinVPN/WinVPNPLAP.dll" || { echo "the pre-logon DLL is not installed"; exit 1; }
       - name: wireguard-nt for the console test
         run: scripts/fetch-wireguard-nt.sh
       - name: The admin test set
         run: |
           cargo test --locked --target x86_64-pc-windows-msvc -p macvpn-helper --test service_admin --test wireguard_admin --test openvpn_installed --test openvpn_e2e -- --ignored --test-threads=1
           cargo test --locked --target x86_64-pc-windows-msvc -p macvpn-winsys --test service_pipe --test cert_store_admin --test nrpt_admin -- --ignored
+          cargo test --locked --target x86_64-pc-windows-msvc -p macvpn-plap --test registration_admin -- --ignored --test-threads=1
       - name: Logs on failure
         if: failure()
         run: |

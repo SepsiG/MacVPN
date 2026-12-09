@@ -24,7 +24,7 @@
 
 use macvpn_app_core::ViewModel;
 use macvpn_app_core::catalog::{CatalogPreview, CatalogService, PendingSubscription, RefreshResult, SubscribeInput};
-use macvpn_app_core::catalog::{SubscriptionChange, error_text};
+use macvpn_app_core::catalog::{SubscriptionChange, error_text, source_not_usable_text};
 use macvpn_app_core::catalog_publish::{PublishError, PublishInput, Publisher as CatalogPublisher};
 use macvpn_app_core::catalog_schedule::RefreshTrigger;
 use macvpn_app_core::vault::VaultLifecycle;
@@ -135,17 +135,11 @@ impl CatalogApp {
     pub fn stop_scheduler(&self) -> bool {
         self.service.stop_scheduler();
         let Some(handle) = guard(&self.scheduler).take() else { return true };
-        let deadline = Instant::now() + SCHEDULER_JOIN_WAIT;
-        while !handle.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if handle.is_finished() {
-            let _ = handle.join();
-            true
-        } else {
+        let joined = crate::join::join_within(handle, SCHEDULER_JOIN_WAIT);
+        if !joined {
             eprintln!("MacVPN: team catalog: the refresh did not end before the quit");
-            false
         }
+        joined
     }
 
     // MARK: the vault
@@ -172,6 +166,7 @@ impl CatalogApp {
         vm.catalogs = self.service.view();
         vm.set_catalog_badges(&self.service.badges());
         vm.team_folders = self.team_folders();
+        crate::managed::label_managed(vm);
         vm.publishing = PublishingView::build(&self.publisher);
         vm.set_published_badges(&self.publisher.published_badges().unwrap_or_default());
     }
@@ -415,6 +410,14 @@ pub fn parse_source(
     }
 }
 
+/// A pasted subscription string whose file is a path of another kind of computer, before a file was chosen here.
+fn foreign_file_message() -> String {
+    l10n::tr(
+        "This subscription points to a file on another kind of computer. Choose the catalog file on this computer.",
+        &[],
+    )
+}
+
 fn url_message() -> String {
     l10n::tr("The address is not valid. Use an https:// address without a user name or a # part.", &[])
 }
@@ -521,6 +524,8 @@ pub struct ParsedSubscription {
     pub kind: &'static str,
     pub source: String,
     pub fingerprint: String,
+    /// The file is a path of another kind of computer: the dialog asks for the file on this one.
+    pub foreign_file: bool,
 }
 
 /// The add dialog's "Check": the preview and the id "Subscribe" confirms.
@@ -547,7 +552,7 @@ pub struct ApplyView {
 #[serde(rename_all = "camelCase")]
 pub struct RefreshView {
     pub id: String,
-    /// `notModified`, `applied`, `unchanged`, `refused` or `locked`.
+    /// `notModified`, `applied`, `unchanged`, `refused`, `locked` or `sourceNotUsable`.
     pub outcome: &'static str,
     pub applied: Option<ApplyView>,
     /// Why it was refused (translated).
@@ -566,6 +571,7 @@ impl RefreshView {
             RefreshResult::Unchanged => ("unchanged", None, None),
             RefreshResult::Refused(e) => ("refused", None, Some(error_text(&e))),
             RefreshResult::Locked => ("locked", None, Some(macvpn_app_core::vault_stores::locked_message())),
+            RefreshResult::SourceNotUsable => ("sourceNotUsable", None, Some(source_not_usable_text())),
         };
         RefreshView { id: uuid_string(&id), outcome, applied, error }
     }
@@ -784,10 +790,11 @@ pub fn parse_subscription_view(text: &str) -> Result<ParsedSubscription, String>
     Ok(ParsedSubscription {
         kind: match parsed.source {
             CatalogSource::Https(_) => "https",
-            CatalogSource::File(_) => "file",
+            CatalogSource::File(_) | CatalogSource::ForeignFile(_) => "file",
         },
         source: parsed.source.redacted(),
         fingerprint: parsed.fingerprint.to_text(),
+        foreign_file: !parsed.source.is_usable_here(),
     })
 }
 
@@ -817,7 +824,8 @@ pub async fn catalog_choose_file_source(
 }
 
 /// Builds the subscribe input from a pasted subscription string, or from the fields (a URL or the chosen file, the
-/// team key, the fingerprint). A typed token is added to either.
+/// team key, the fingerprint). A typed token is added to either. A subscription string whose file is a path of
+/// another kind of computer takes the file chosen here (`chosen_file`) in its place.
 fn subscribe_input(
     catalog: &CatalogApp,
     subscription: Option<Zeroizing<String>>,
@@ -836,7 +844,14 @@ fn subscribe_input(
         if matches!(parsed.source, CatalogSource::Https(_)) {
             sandbox_refuses_https(catalog.sandbox)?;
         }
-        return Ok(SubscribeInput::from_subscription(parsed, bearer));
+        let mut input = SubscribeInput::from_subscription(parsed, bearer);
+        if !input.source.is_usable_here() {
+            if !chosen_file {
+                return Err(foreign_file_message());
+            }
+            input.source = catalog.add_source(None, true)?;
+        }
+        return Ok(input);
     }
     let source = catalog.add_source(url.as_deref(), chosen_file)?;
     let team_key = parse_team_key(team_key.as_deref().map_or("", String::as_str))?;
@@ -927,7 +942,7 @@ pub async fn catalog_refresh_all(window: Window, state: Shared<'_>) -> Result<Ve
 }
 
 fn update(state: &AppState, id: Uuid, change: SubscriptionChange) -> Result<(), String> {
-    state.catalog.service.update_subscription(id, change).map_err(vault_error)?;
+    state.catalog.service.update_subscription(id, change).map_err(|e| e.to_string())?;
     changed(state);
     Ok(())
 }
@@ -1302,6 +1317,10 @@ pub fn connect_hooks(state: &Arc<AppState>) {
     service.attach();
 }
 
+/// The test catalog service (an in-memory vault, never unlocked), for the managed folder's tests.
+#[cfg(test)]
+pub(crate) use tests::service as test_service;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1524,6 +1543,39 @@ mod tests {
         }
     }
 
+    /// A subscription string made on another kind of computer (a Windows share on a Mac, a Mac volume on Windows):
+    /// read with its fingerprint and the file's name, never the HTTPS message; "Check" takes the file chosen on this
+    /// computer and keeps the team key, the fingerprint and the bound first download.
+    #[test]
+    fn a_subscription_with_a_file_of_another_kind_of_computer_asks_for_the_file() {
+        let foreign =
+            if cfg!(windows) { "/Volumes/Team/acme.macvpncatalog" } else { r"\\fileserver\Team\acme.macvpncatalog" };
+        let text = format_subscription(&SubscriptionString {
+            source: CatalogSource::ForeignFile(foreign.into()),
+            team_key: team_key(),
+            fingerprint: Fingerprint::parse(FINGERPRINT).unwrap(),
+            catalog_id: Some(Uuid::from_u128(7)),
+            min_version: Some(2),
+        });
+        let parsed = parse_subscription_view(&text).unwrap();
+        assert_eq!((parsed.kind, parsed.source.as_str(), parsed.foreign_file), ("file", "acme.macvpncatalog", true));
+        let native = parse_subscription_view(&subscription(CatalogSource::File(share("acme.macvpncatalog")))).unwrap();
+        assert!(!native.foreign_file);
+
+        let (app, _) = app();
+        let input = |chosen_file: bool| {
+            subscribe_input(&app, Some(Zeroizing::new(text.to_string())), None, chosen_file, None, None, None)
+        };
+        assert_eq!(input(false).err(), Some(foreign_file_message()));
+        assert_eq!(input(true).err(), Some(l10n::tr("Choose the catalog file first.", &[])));
+        app.chose_file(share("acme.macvpncatalog"));
+        let ready = input(true).unwrap();
+        assert_eq!(ready.source, CatalogSource::File(share("acme.macvpncatalog")));
+        assert_eq!(ready.team_key.as_bytes(), team_key().as_bytes());
+        assert_eq!(ready.fingerprint.to_text(), FINGERPRINT);
+        assert_eq!((ready.catalog_id, ready.min_version), (Some(Uuid::from_u128(7)), Some(2)));
+    }
+
     // MARK: publisher input
 
     #[test]
@@ -1661,6 +1713,10 @@ mod tests {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Err(CatalogError::Unavailable("test".into()))
         }
+    }
+
+    pub(crate) fn service() -> Arc<CatalogService> {
+        app().0.service
     }
 
     fn app() -> (CatalogApp, Arc<Fetcher>) {

@@ -43,6 +43,8 @@ fn relabel(app: &AppHandle, state: &Arc<AppState>) {
     if let Some(quit) = QUIT_ITEM.get() {
         let _ = quit.set_text(macvpn_core::l10n::tr("Quit MacVPN", &[]));
     }
+    // The managed folder's problems are texts of the last sync's language: a sync writes them again.
+    state.managed.request();
     // The System Status report holds texts (row details, the engine notes) made by the last check.
     if state.setup_checked.load(std::sync::atomic::Ordering::SeqCst) {
         let state = state.clone();

@@ -9,8 +9,9 @@
 //   node scripts/third-party-notices.mjs           writes THIRD-PARTY-NOTICES.txt
 //   node scripts/third-party-notices.mjs --check   exits 1 when the committed file is not what it would write
 //   --os windows                                    THIRD-PARTY-NOTICES.windows.txt instead (WinVPN's MSI installs it
-//                                                   as THIRD-PARTY-NOTICES.txt): the app and the WinVPN Service (the
-//                                                   helper crate), the two Windows targets, OpenSSL's licence too (the
+//                                                   as THIRD-PARTY-NOTICES.txt): the app, the WinVPN Service (the
+//                                                   helper crate) and the pre-logon provider (the plap crate), the two
+//                                                   Windows targets, OpenSSL's licence too (the
 //                                                   vendored OpenSSL 3 under SQLCipher is linked into WinVPN.exe), and
 //                                                   wireguard-nt's prebuilt-binaries licence (wireguard.dll ships in the
 //                                                   MSI; scripts/notices/wireguard-nt-LICENSE.txt, the LICENSE.txt of
@@ -63,7 +64,9 @@ const VENDORED_OPENSSL = WINDOWS || LINUX;
 const PRODUCT = WINDOWS ? 'WinVPN' : LINUX ? 'LinVPN' : 'MacVPN';
 const OUT_NAME = WINDOWS ? 'THIRD-PARTY-NOTICES.windows.txt' : LINUX ? 'THIRD-PARTY-NOTICES.linux.txt' : 'THIRD-PARTY-NOTICES.txt';
 const OUT = join(ROOT, OUT_NAME);
-const ROOT_PACKAGES = ['macvpn-app', 'macvpn-helper'];
+// The shipped Rust binaries' packages; on Windows also the pre-logon provider (WinVPNPLAP.dll, the MSI's PreLogon
+// feature).
+const ROOT_PACKAGES = WINDOWS ? ['macvpn-app', 'macvpn-helper', 'macvpn-plap'] : ['macvpn-app', 'macvpn-helper'];
 const TARGETS = WINDOWS ? WINDOWS_TARGETS : LINUX ? LINUX_TARGETS : MACOS_TARGETS;
 // macOS and Windows keep their earlier comparison (each against the other), so their files stay as shipped.
 const OTHER_TARGETS = WINDOWS ? MACOS_TARGETS : LINUX ? [...MACOS_TARGETS, ...WINDOWS_TARGETS] : WINDOWS_TARGETS;
@@ -307,7 +310,7 @@ function render() {
     ...(LINUX ? nmOpenvpnNotice() : []),
     section(
       WINDOWS
-        ? 'Rust crates (the WinVPN app and the WinVPN Service)'
+        ? 'Rust crates (the WinVPN app, the WinVPN Service and the pre-logon provider)'
         : LINUX
           ? 'Rust crates (the LinVPN app, its update step and its log reader)'
           : 'Rust crates (the MacVPN app and the mvpn helper)',

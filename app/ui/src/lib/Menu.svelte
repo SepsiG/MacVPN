@@ -20,9 +20,10 @@
   import { LANGUAGE_SETTINGS, languageLabel } from './language';
   import LockedMenu from './vault/LockedMenu.svelte';
   import { backupApi } from './vault/backupApi';
-  import { isTeamRoot } from './catalog/status';
+  import { isManagedFolder, isTeamRoot } from './catalog/status';
   import { browserDeps, pollTraffic, type TrafficMap } from './traffic';
   import { OVERLAY_CLASS, cardRect } from './overlay';
+  import { prelogonCanDisconnect } from './prelogon';
 
   let vm = $state<ViewModel | null>(null);
   let now = $state(Date.now());
@@ -131,6 +132,12 @@
   }
 
   function toggle(row: Row, debug: boolean) {
+    // WinVPN's pre-logon connection is only taken down here (it is started on the sign-in screen); a failed one too,
+    // so its row can go.
+    if (row.prelogon) {
+      if (prelogonCanDisconnect(row)) api.disconnect(row.id).catch(console.error);
+      return;
+    }
     const action = row.switchOn ? api.disconnect(row.id) : api.connect(row.id, debug);
     action.catch(console.error);
   }
@@ -242,7 +249,10 @@
       </button>
     {/if}
     <div class="list" class:scrollable bind:this={list} style:max-height={listMax === null ? null : `${listMax}px`}>
-      {#if vm && tree.length === 0}
+      {#if vm?.prelogon}
+        <MenuRow row={vm.prelogon} {now} onToggle={toggle} traffic={traffic[vm.prelogon.id] ?? null} />
+      {/if}
+      {#if vm && tree.length === 0 && !vm.prelogon}
         <div class="empty">
           <Icon name="globe" />
           <p>{tr('No connections yet')}</p>
@@ -251,7 +261,7 @@
       {#each entries as entry (entry.id)}
         {#if entry.type === 'folder'}
           <div class="indent" style:--level={indentLevel(entry.depth)}>
-            <FolderRow folder={entry} collapsed={isCollapsed(entry)} team={isTeamRoot(vm?.teamFolders, entry)} ontoggle={() => toggleFolder(entry)} />
+            <FolderRow folder={entry} collapsed={isCollapsed(entry)} team={isTeamRoot(vm?.teamFolders, entry)} managed={isManagedFolder(vm?.teamFolders, entry.id)} ontoggle={() => toggleFolder(entry)} />
           </div>
         {:else if rowById.get(entry.id)}
           <div class="indent" style:--level={indentLevel(entry.depth)}>

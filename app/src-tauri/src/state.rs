@@ -89,6 +89,8 @@ pub struct AppState {
     pub backup: crate::backup::BackupApp,
     /// The team catalogs: the subscriptions, the publishing side, the refresh scheduler.
     pub catalog: crate::catalog::CatalogApp,
+    /// The managed folder: its sync service and folder watch (inactive where the platform has none).
+    pub managed: crate::managed::ManagedApp,
     /// Files opened from Finder waiting for the vault, and their outcome for the Connections window (paths stay
     /// here; never in the view model).
     pub open_files: crate::open_files::OpenFilesApp,
@@ -103,10 +105,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Quitting: the status poller, the live reload, the watchers and the team catalog scheduler stop (the
-    /// scheduler is joined).
+    /// Quitting: the status poller, the live reload, the watchers, the team catalog scheduler and the managed
+    /// folder's sync stop (the scheduler and the sync thread are joined).
     pub fn stop_polling(&self) {
         self.catalog.stop_scheduler();
+        self.managed.stop();
         // A copied recovery key, team key or subscription string leaves the pasteboard (if still there).
         crate::clipboard::clear_secret();
         self.poller.stop();

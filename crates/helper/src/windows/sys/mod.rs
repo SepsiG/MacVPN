@@ -13,8 +13,10 @@ mod fetch;
 mod host;
 mod iphlp;
 mod job;
+mod managed_dir;
 mod mgmt;
 mod openvpn;
+mod prelogon_dir;
 mod server;
 mod service_log;
 mod session;
@@ -25,7 +27,7 @@ mod wireguard;
 use crate::shared::mask::Masker;
 use crate::windows::dns::Manager;
 use crate::windows::logs::FileLogStore;
-use crate::windows::service::{Engine, EngineState, Host, LogSink, LogStore, UpRequest};
+use crate::windows::service::{Engine, EngineState, Host, LogSink, LogStore, PrelogonSource, UpRequest};
 use macvpn_core::models::VPNKind;
 use macvpn_core::service_proto::{EngineFacts, LogSlice, OpenVpnFacts, SERVICE_VERSION, WireGuardFacts};
 use std::sync::Arc;
@@ -94,6 +96,8 @@ pub(crate) struct RealHost {
     pub facts: Box<dyn Fn() -> (OpenVpnFacts, WireGuardFacts) + Send + Sync>,
     /// The DNS manager: the service's only (the console and a degraded service leave DNS to the engines).
     pub dns: Option<Arc<Manager>>,
+    /// The pre-logon folder (the service's and the console's with `--prelogon-dir`); `None`: no pre-logon requests.
+    pub prelogon: Option<Box<dyn PrelogonSource>>,
 }
 
 impl Host for RealHost {
@@ -117,6 +121,9 @@ impl Host for RealHost {
     fn dns(&self) -> Option<&Manager> {
         self.dns.as_deref()
     }
+    fn prelogon(&self) -> Option<&dyn PrelogonSource> {
+        self.prelogon.as_deref()
+    }
     fn snapshot(&self, server: Option<&str>) -> Option<crate::windows::diagnostics::Snapshot> {
         Some(diag::snapshot(server))
     }
@@ -131,18 +138,20 @@ impl Host for RealHost {
 
 /// The host over the data directory's outcome: with a safe directory its engines and logs; without one (`problem`)
 /// unavailable engines with the reason and no logs. `fake`: the console's fake engines instead of `engines`. `dns`:
-/// the DNS manager (the service's only; a degraded service gets none).
+/// the DNS manager (the service's only; a degraded service gets none). `prelogon`: the pre-logon folder, kept by a
+/// degraded service too (the sign-in screen then lists the degraded reason).
 pub(crate) fn real_host(
     data: Result<Arc<data_dir::DataDir>, String>,
     log: &service_log::ServiceLog,
     fake: Option<(Box<dyn Engine>, Box<dyn Engine>)>,
     dns: Option<Arc<Manager>>,
+    prelogon: Option<Box<dyn PrelogonSource>>,
 ) -> RealHost {
     match data {
         Ok(d) => {
             let (openvpn, wireguard) = fake.unwrap_or_else(|| engines(&d, log, dns.clone()));
             let logs = Box::new(FileLogStore::new(d.logs.clone()));
-            RealHost { openvpn, wireguard, logs, problem: None, facts: facts_fn(Some(d)), dns }
+            RealHost { openvpn, wireguard, logs, problem: None, facts: facts_fn(Some(d)), dns, prelogon }
         }
         Err(problem) => RealHost {
             openvpn: Box::new(Unavailable(problem.clone())),
@@ -151,6 +160,7 @@ pub(crate) fn real_host(
             problem: Some(problem),
             facts: facts_fn(None),
             dns: None,
+            prelogon,
         },
     }
 }

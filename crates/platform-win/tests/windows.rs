@@ -186,8 +186,10 @@ fn the_account_cleanup_is_offered_and_leaves_the_service_to_the_msi() {
     assert!(p.setup().uninstall_helper("winvpn-dev").is_ok());
 }
 
+/// The release check of another repository fails (no WinVPN MSI), and the shell opens neither a plain `http://` URL
+/// nor a relative path.
 #[test]
-fn https_catalogs_and_updates_are_not_available_yet() {
+fn a_foreign_release_an_http_url_and_a_relative_path_are_refused() {
     let p = platform();
     assert!(p.release_source().latest_release(1, "SepsiG/MacVPN").is_err());
     assert!(matches!(
@@ -393,4 +395,12 @@ fn probe_the_network_snapshot() {
     eprintln!("connected: {:?}", s.connected.iter().map(|p| format!("{}/{}", p.addr, p.len)).collect::<Vec<_>>());
     assert!(g.mac.is_some());
     assert!(s.connected.iter().any(|p| p.contains(&g.ip)), "the gateway is on a connected subnet");
+}
+
+#[test]
+fn the_helper_may_report_a_prelogon_connection() {
+    // The WinVPN Service hands a sign-in screen connection to the user who signs in (pre-logon VPN): the manager asks
+    // for the status after start even without its own root-backed connections.
+    let p = platform();
+    assert!(p.helper_client().may_report_prelogon());
 }

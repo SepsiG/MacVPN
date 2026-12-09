@@ -1,19 +1,22 @@
 #!/usr/bin/env node
 // Prints the DLLs a PE file (exe or dll) imports, normal and delay-loaded, lower-case, sorted, one per line; with
 // --subsystem, the optional header's Subsystem instead (2: Windows GUI, 3: console); with --machine, the COFF
-// header's Machine in hex (8664: x64, aa64: ARM64).
-// No dependencies: the release gates of scripts/build-msi.sh check that no crypto or SQLite DLL is imported and
-// that WinVPN.exe is a GUI program (no console window) and WinVPNService.exe a console one, each for its architecture.
+// header's Machine in hex (8664: x64, aa64: ARM64); with --exports, the names the DLL exports (the export name
+// pointer table), sorted, one per line.
+// No dependencies: the release gates of scripts/build-msi.sh check that no crypto or SQLite DLL is imported, that
+// WinVPN.exe is a GUI program (no console window) and WinVPNService.exe a console one, each for its architecture,
+// and that WinVPNPLAP.dll exports exactly the two COM entry points.
 //
-//   node scripts/pe-imports.mjs [--subsystem | --machine] FILE
+//   node scripts/pe-imports.mjs [--subsystem | --machine | --exports] FILE
 import { readFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const subsystem = args[0] === '--subsystem';
 const machine = args[0] === '--machine';
-if (subsystem || machine) args.shift();
+const exportsOnly = args[0] === '--exports';
+if (subsystem || machine || exportsOnly) args.shift();
 if (args.length !== 1) {
-  console.error('usage: pe-imports.mjs [--subsystem | --machine] FILE');
+  console.error('usage: pe-imports.mjs [--subsystem | --machine | --exports] FILE');
   process.exit(2);
 }
 const buf = readFileSync(args[0]);
@@ -52,6 +55,21 @@ function cstring(at) {
   let end = at;
   while (buf[end] !== 0) end++;
   return buf.toString('latin1', at, end);
+}
+
+if (exportsOnly) {
+  // Data directory 0: the export directory (NumberOfNames at +24, AddressOfNames, the name pointer table's RVA, at
+  // +32; each entry the RVA of a name).
+  const exportDir = buf.readUInt32LE(directories);
+  const exported = [];
+  if (exportDir) {
+    const dir = offset(exportDir);
+    const count = buf.readUInt32LE(dir + 24);
+    const table = count ? offset(buf.readUInt32LE(dir + 32)) : 0;
+    for (let i = 0; i < count; i++) exported.push(cstring(offset(buf.readUInt32LE(table + 4 * i))));
+  }
+  if (exported.length) console.log(exported.sort().join('\n'));
+  process.exit(0);
 }
 
 const names = new Set();

@@ -26,7 +26,16 @@
      - The service checks it again at every start and stops when others can change it
        (crates/helper/src/windows/install_dir.rs).
      scripts/build-msi.sh checks the custom action, both sequences, the dialog skip and the MsiLockPermissionsEx row
-     (and that LockPermissions is empty). -->
+     (and that LockPermissions is empty).
+     The pre-logon VPN (spec 2026-12-09-win-prelogon-design.md 3.5): WinVPNPLAP.dll, the sign-in screen's credential
+     provider, in its own feature PreLogon, off by default (Level 1000). PRELOGON=1 turns it on at a first install
+     only (or over a version without the feature, 2.1.16 and older): on a major upgrade the Upgrade row's
+     migrate-features bit (513) makes MigrateFeatureStates carry the installed version's Absent state over the
+     condition. ADDLOCAL=ALL turns it on in both cases (an ADDLOCAL that names only this feature would install only
+     the DLL, and on an upgrade leave out the rest of the app).
+     Its component writes the COM class (HKLM\Software\Classes\CLSID\{...}, InprocServer32 = the DLL, Apartment) and
+     the PLAP Providers key; uninstalling the feature removes both. A DLL in use by LogonUI is replaced at the next
+     restart (Windows Installer schedules it). -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <DirectoryRef Id="INSTALLDIR">
@@ -40,6 +49,19 @@
       </Component>
       <Component Id="WireGuardDll" Guid="{1DA04AE6-3D84-4E07-A513-AAEADE8CD5FA}">
         <File Id="WireGuardDll" Name="wireguard.dll" Source="@WIREGUARD_DLL@" KeyPath="yes" />
+      </Component>
+      <Component Id="WinVPNPLAPDll" Guid="{3F6A9C2E-7B41-4D58-8E13-5A0C9D7B2F64}">
+        <File Id="WinVPNPLAPDll" Name="WinVPNPLAP.dll" Source="@PLAP_DLL@" KeyPath="yes" />
+        <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}">
+          <RegistryValue Type="string" Value="WinVPN Pre-logon Provider" />
+          <RegistryKey Key="InprocServer32">
+            <RegistryValue Type="string" Value="[#WinVPNPLAPDll]" />
+            <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryValue Root="HKLM"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Authentication\PLAP Providers\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}"
+                       Type="string" Value="WinVPN" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="INSTALLDIR">
@@ -60,5 +82,10 @@
       <ComponentRef Id="WireGuardDll" />
       <ComponentRef Id="InstallDirAcl" />
     </ComponentGroup>
+    <Feature Id="PreLogon" Title="Pre-logon VPN" Description="Connect a VPN on the Windows sign-in screen (the configs of the WinVPN-Managed\prelogon folder)."
+             Level="1000" AllowAdvertise="no" Absent="allow">
+      <ComponentRef Id="WinVPNPLAPDll" />
+      <Condition Level="1">PRELOGON="1"</Condition>
+    </Feature>
   </Fragment>
 </Wix>

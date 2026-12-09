@@ -56,6 +56,8 @@ WinVPN is the Windows version of [MacVPN](user-guide.en.md): an app in the notif
 14. [Backup and restore](#14-backup-and-restore)
 15. [Vault FAQ](#15-vault-faq)
 16. [Team catalogs](#16-team-catalogs)
+17. [Managed configs (for administrators)](#17-managed-configs-for-administrators) ([Group Policy](#173-group-policy), [Intune](#174-intune))
+18. [Pre-logon VPN (for administrators)](#18-pre-logon-vpn-for-administrators) ([Group Policy and Intune](#186-group-policy-and-intune))
 
 ---
 
@@ -1029,6 +1031,8 @@ What a member needs from the administrator: the **source** (an `https://` URL or
 
 **File sources.** A path on a network share (a mapped drive or `\\server\share\…`) or in a synced folder. The file itself must not be a link and must be a regular file of at most 8 MB. A share that cannot be reached, or a cloud file that cannot be downloaded right now, counts as **unavailable**, not as an error. Choose the file at the path every member's PC uses.
 
+**A file source is a path on this PC.** A backup restored from a Mac or a Linux computer, or a subscription string made there, carries that computer's path. The restore still succeeds; the subscription shows **Not usable on this computer** and **The source is not usable on this computer. Choose the catalog file.**, and nothing is downloaded for it. Click **Choose File…** next to the message and choose the catalog file on this PC. A pasted subscription string with such a path says **This subscription points to a file on another kind of computer. Choose the catalog file on this computer.**: click **Choose File…** in the same dialog; the team key and the fingerprint stay.
+
 ### 16.2 Catalog connections
 
 - Each catalog has its own top-level folder named after the catalog, with a **Team** badge. The publisher's folders and colours are inside it.
@@ -1092,3 +1096,185 @@ Switching to the backup key is a planned key change, **not recovery from a compr
 - **Rollback protection.** Each subscription remembers the last applied version; a lower version is refused with a warning.
 - **Checks like an import.** Every config in a catalog goes through the same validators as an import, and risky settings need each member's own tick. A catalog cannot carry a user's password.
 - **Your secrets.** The team key is kept in the vault, and in a full backup; it is never logged. The subscription string and the team key's **Copy** use the protected clipboard of [10](#10-security-notes).
+
+## 17. Managed configs (for administrators)
+
+With **managed configs** an administrator delivers VPN configs to PCs with the tools they already use (Group Policy Preferences, Intune, SCCM, a logon script). The administrator copies `.ovpn`, `.conf` or `.sstp` files into a folder only administrators can write. WinVPN imports them by itself into a read-only **Managed** folder of connections, keeps them in step with the files and removes them when the files go away. There is no signature and no key: the trust comes from who can write the folder (see [17.2](#172-who-can-write-the-folder-the-trust-rule)).
+
+### 17.1 The folder
+
+The folder is `C:\ProgramData\WinVPN-Managed\` (`%ProgramData%\WinVPN-Managed`). The **WinVPN Service** ([1.3](#13-the-winvpn-service)) creates it when it starts, owned by SYSTEM, with full control for SYSTEM and Administrators and read access for Users. The MSI does not create it. An existing folder is left as it is; if it is not admin-only, the service writes **WinVPN-Managed has unsafe permissions; managed configs are ignored** to its `service.log` and does not repair it.
+
+- **Files directly in the folder** are for every user of the PC.
+- **Files in `WinVPN-Managed\<user>\`** are only for that user. `<user>` is the Windows sign-in name without the domain (`%USERNAME%`); upper and lower case do not matter. This is where a config with a personal client certificate goes. Each user's WinVPN reads the common files and its own sub-folder only; the other users' sub-folders are ignored.
+- Only files ending in `.ovpn`, `.conf` or `.sstp` (any case) are read; WinVPN then detects the type (OpenVPN, WireGuard, strongSwan, SSTP) as on an import. Other files (`ca.crt`, keys, notes) are never read by themselves, hidden files (a name starting with `.`), links and junctions, and deeper sub-folders are ignored.
+- Files a config references (`ca ca.crt`, `cert`, `key`, …) are read from **the same folder** as the config and built into it, as on an import. They must pass the same trust rule.
+- A file may be at most **1 MB** and must be UTF-8 text.
+- Each file becomes one connection, named after the file without its extension (`Office.ovpn` → “Office”). Two files with the same name in one list get “Office (2)”. A common file and a user's file are two separate connections.
+
+### 17.2 Who can write the folder: the trust rule
+
+WinVPN reads a folder or a file only if a user who is not an administrator cannot have written it. **From `WinVPN-Managed` down to each file**, the owner must be **Administrators, SYSTEM or TrustedInstaller**, and no permission entry may give anyone else a right to write, delete, change permissions or take ownership. Read access for users is fine. Above the folder (`C:\ProgramData`), only the rights that could replace or rename `WinVPN-Managed` are refused. Junctions and symbolic links are refused everywhere. Files referenced from a config are checked the same way.
+
+A folder that fails the rule is **ignored as a whole**: nothing in it is imported, and the connections it brought in before **stay as they are**, so a mistaken permission change does not cut users off. The **Managed configs** card then shows **Status: Ignored: unsafe permissions**, and the problem list names the folder: **WinVPN-Managed: Ignored: users other than administrators can change it**. A user's own sub-folder that fails the rule is reported the same way; the common files still sync, and that user's existing managed connections stay. A single file that fails it is skipped and listed, and its connection stays.
+
+> **Do not create the folder with a plain `mkdir`.** A folder an administrator creates in `C:\ProgramData` by hand (`mkdir`, File Explorer, `New-Item`) inherits the ProgramData permissions, which let Users create files and folders in it. WinVPN then ignores it as untrusted. Let the WinVPN Service create it. If it was created by hand: delete it and restart the service (in an administrator PowerShell: `Remove-Item -Recurse C:\ProgramData\WinVPN-Managed; Restart-Service WinVPN`), or fix its permissions with `icacls.exe "C:\ProgramData\WinVPN-Managed" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"` followed by `icacls.exe "C:\ProgramData\WinVPN-Managed" /setowner "*S-1-5-32-544"` (the owner must be Administrators or SYSTEM).
+
+**A user's sub-folder needs its own permissions.** Created inside `WinVPN-Managed`, it inherits read access for all Users, so every user of the PC could read the private key in it. Run this, as an administrator or as SYSTEM, for each user's sub-folder:
+
+```
+icacls.exe "C:\ProgramData\WinVPN-Managed\<user>" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "<DOMAIN>\<user>:(OI)(CI)RX"
+```
+
+`*S-1-5-18` is SYSTEM and `*S-1-5-32-544` is the Administrators group (`*S-1-5-32-545` above is Users); the SIDs work in every Windows language, where the names (`SYSTEM`, `Administrators`) do not. The line removes the inherited entries and gives only SYSTEM, Administrators and `<user>` access, also to the files already in the folder. In PowerShell, always write `icacls.exe`, with the extension.
+
+### 17.3 Group Policy
+
+Use **Group Policy Preferences → Files** in a GPO linked to the computers or users:
+
+- **Common configs:** **Computer Configuration → Preferences → Windows Settings → Files → New → File**. Action **Replace**, **Source file(s)** `\\server\share\vpn\Office.ovpn`, **Destination file** `C:\ProgramData\WinVPN-Managed\Office.ovpn`.
+- **A config per user:** **User Configuration → Preferences → Windows Settings → Files → New → File**. Action **Replace**, **Source file(s)** `\\server\share\vpn\%LogonUser%.ovpn`, **Destination file** `C:\ProgramData\WinVPN-Managed\%LogonUser%\Company.ovpn`. On the **Common** tab, leave **Run in logged-on user's security context** off: the item then runs as SYSTEM, which may write the folder (the user may not). **Item-level targeting** (for example a security group) is optional.
+- SYSTEM reaches the share as the **computer account**, so the share and its files must be readable by the computers (for example `Domain Computers`: Read), and each `<user>.ovpn` on the share should be readable by nothing else.
+- **Permissions of the user's sub-folder:** a Files item cannot set them. Run the `icacls.exe` line of [17.2](#172-who-can-write-the-folder-the-trust-rule) as SYSTEM, for example as an **Immediate Task** in the same GPO (**User Configuration → Preferences → Control Panel Settings → Scheduled Tasks → New → Immediate Task (At least Windows 7)**, user `NT AUTHORITY\System`, program `icacls.exe`, with `%LogonDomain%\%LogonUser%` in place of `<DOMAIN>\<user>` and `%LogonUser%` in the path). Until it has run, the sub-folder is readable by every user of the PC.
+
+To withdraw a config, change the item's action to **Delete** (or delete the file). To withdraw everything, delete the files or the folder.
+
+### 17.4 Intune
+
+Use a PowerShell platform script (**Devices → Scripts and remediations → Platform scripts**), with **Run this script using the logged on credentials: No** (so it runs as SYSTEM) and **Run script in 64 bit PowerShell Host: Yes**. The same script works as a Remediations script or a Win32 app's install command, which also run again later.
+
+```powershell
+# Runs as SYSTEM.
+$root = Join-Path $env:ProgramData 'WinVPN-Managed'
+if (-not (Test-Path $root)) { exit 1 }   # the WinVPN Service has not created it yet
+$account = (Get-CimInstance Win32_ComputerSystem).UserName   # "<DOMAIN>\<user>" of the signed-in user
+if (-not $account) { exit 0 }            # nobody is signed in
+$user = $account.Split('\')[-1]
+$folder = Join-Path $root $user
+New-Item -ItemType Directory -Path $folder -Force | Out-Null
+icacls.exe $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${account}:(OI)(CI)RX" | Out-Null
+Copy-Item "\\server\share\vpn\$user.ovpn" (Join-Path $folder 'Company.ovpn') -Force
+```
+
+The script stops when `WinVPN-Managed` does not exist yet, because a folder it created itself would inherit the ProgramData permissions and be ignored (see [17.2](#172-who-can-write-the-folder-the-trust-rule)). A common config is a plain `Copy-Item` into `$root`. The source can be any place SYSTEM can read: a share the computer account can read, or files shipped inside a Win32 app package.
+
+### 17.5 What users see
+
+- In the Connections window and the popover, the managed connections are in a top-level folder **Managed**, each with a **Managed** badge (tooltip: **Managed by your organisation**).
+- They are **read-only**, like team catalog connections ([16.2](#162-catalog-connections)): the name, the config and the folder cannot be changed, and the editor says **Managed by your organisation**. Users can connect, pin and order them, give them their own colour, and use **Duplicate as personal connection…** for an editable copy that later changes do not touch. Risky settings ([7.7](#77-directive-not-allowed--forbidden-directive)) are ticked by each user in the editor, and asked again when the config changes.
+- **Passwords are asked at the first connect.** A managed config never carries a user's secrets: an `auth-user-pass <file>` or `askpass <file>` line loses its file name, and the file is not read. WinVPN asks for the user name and password (and the private key's password) at the first connect, and **Save in vault** keeps them in the user's own vault. They are kept when the file changes.
+- **The Managed configs card:** Connections window → **Team catalogs** → **Managed configs**. It shows **Folder**, **Your folder**, **Status** (**In use**, **Ignored: unsafe permissions**, **Cannot be read** or **Not present**), **Last sync**, **Connections**, and below them the files that were left out, one **file: reason** line each. **Sync now** reads the folder at once. Without managed connections and without a folder the card is a single line: **No managed folder on this computer**.
+
+### 17.6 Changes, removals and problems
+
+**When WinVPN reads the folder:** at launch, when the folder or the user's sub-folder changes (file system events; changes within 2 seconds count as one, so a GPO or Intune copy of several files is one sync), when the PC wakes from sleep, after a backup restore, when the language changes, and on **Sync now**. There is no polling. While the vault is locked nothing is applied: the sync runs again right after the unlock. The service creates an empty `WinVPN-Managed` on every PC; an empty folder creates nothing, so users without managed configs see no **Managed** folder.
+
+- **A new file** adds a connection.
+- **A changed file** updates its connection. A connection that is up keeps running with the settings it was started with; the new config is used from the next connect. The connection keeps its pin, order and saved password, because it is identified by the file's name and place. **Renaming** a file is a removal and an addition: the new connection starts without them.
+- **A removed file** removes its connection. A connection that is up stays up, shows **Removed from the managed folder — disappears after you disconnect**, and is deleted after the user disconnects.
+- **An empty or deleted folder** removes every managed connection (each one that is up after it disconnects) and the **Managed** folder.
+- **Replace or update the files one by one; never delete the folder and create it again.** If the folder is missing, even for a moment, every managed connection is removed, together with its saved password.
+- **A broken file** (a forbidden directive, a referenced file that is missing or fails the trust rule, an unknown type, larger than 1 MB, not UTF-8, unreadable) is listed in the card's problem list, for example **Office.ovpn: The file is larger than 1 MB**. The other files still sync, and the broken file's connection, if it had one, stays as it was.
+- **`management` lines** (for example from OpenVPN GUI pre-logon profiles) are commented out on import, as on a manual import: WinVPN runs OpenVPN with its own management interface.
+- **A folder that cannot be read** (**Status: Cannot be read**) changes nothing until it can be read again.
+
+The managed connections are part of a backup like a team catalog subscription. After a restore, WinVPN syncs at once, so they match the folder of the PC they were restored on.
+
+## 18. Pre-logon VPN (for administrators)
+
+With the **pre-logon VPN** a user can connect a VPN on the Windows sign-in screen, before signing in to Windows. It is meant for PCs that need the company network to sign in: a domain account whose password changed, the first sign-in on a new PC, or Group Policy and logon scripts that must reach the domain controllers. An administrator puts the configs into a folder only administrators can read; users cannot add or change them. Only OpenVPN configs can be used.
+
+### 18.1 Turning it on
+
+The pre-logon VPN is an optional part of the MSI and is off by default. Turn it on with `ADDLOCAL=ALL` (as an administrator). This works for a first install and on a PC where WinVPN is installed already (run it with the installed version's MSI or a newer one):
+
+```powershell
+msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL
+```
+
+`PRELOGON=1` turns it on as well, but only at a first install, or when updating from WinVPN 2.1.16 or older (versions without the pre-logon VPN). When the installed WinVPN already has the pre-logon VPN as an option and it was left off, an update keeps it off even with `PRELOGON=1`: use `ADDLOCAL=ALL`.
+
+Updates keep the choice, also WinVPN's own updates. To turn it off again: `msiexec.exe /i WinVPN-<version>-x64.msi REMOVE=PreLogon`. Uninstalling WinVPN removes it too. If the sign-in screen still had the provider loaded, Windows replaces or removes the file at the next restart.
+
+The installer registers `C:\Program Files\WinVPN\WinVPNPLAP.dll` as a pre-logon access provider (PLAP). The sign-in screen loads its providers only when it starts, so the **WinVPN pre-logon VPN** tile appears **after a restart**, or when nobody is signed in to the PC (every user signed out). It never appears on the lock screen or at **Switch user**.
+
+### 18.2 The folder
+
+The configs go into `C:\ProgramData\WinVPN-Managed\prelogon\`. The **WinVPN Service** creates this folder when it starts, but only when `WinVPN-Managed` itself is in order ([17.2](#172-who-can-write-the-folder-the-trust-rule)). The service creates it on every PC, whether the pre-logon VPN is turned on or not. The folder is owned by SYSTEM, SYSTEM and Administrators have full control, and **nobody else has any access**: unlike `WinVPN-Managed`, users cannot even read it, because the configs may hold the company's CA, TLS keys and client certificates.
+
+If you create the folder yourself, give it the same permissions (in an administrator PowerShell):
+
+```powershell
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /setowner "*S-1-5-18"
+```
+
+The service never repairs an existing folder. If it is not a real folder (a link or a junction), not owned by SYSTEM or Administrators, or anyone else can read or change it, the service ignores the whole folder, writes **the pre-logon folder has unsafe permissions; pre-logon configs are ignored** to its log, and the tile shows only **The pre-logon folder has unsafe permissions**.
+
+**Every file is checked on its own, too.** A file *moved* into the folder (`Move-Item`, or dragging it in File Explorer on the same drive) keeps the permissions it had where it came from, for example a user's Downloads folder. Since every account may pass through folders it cannot read, such a file could be opened by its full path, so the service **skips any file that someone other than SYSTEM and Administrators can read**, or that a user owns; the folder's other configs are still offered. *Copy* the files into the folder instead (`Copy-Item`, Group Policy, Intune): a copy takes the folder's permissions. To repair a moved file:
+
+```powershell
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /reset
+icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /setowner "*S-1-5-32-544"
+```
+
+`prelogon` is a reserved name in `WinVPN-Managed`: it is never a user's own managed folder (not even for a Windows user called `prelogon`), and its files never appear among a user's **Managed** connections ([17](#17-managed-configs-for-administrators)).
+
+### 18.3 What can go in it
+
+- **OpenVPN configs only**: files ending in `.ovpn` or `.conf` that WinVPN detects as OpenVPN, at most 1 MB, UTF-8, as in [17.1](#171-the-folder). Hidden files, sub-folders and links are ignored.
+- **Files a config references** (`ca`, `cert`, `key`, `tls-crypt`, …) must be in the same folder and pass the same checks.
+- **No risky directive** ([7.7](#77-directive-not-allowed--forbidden-directive)). In the app a user can allow one for a connection; on the sign-in screen nobody can, so such a config is left out.
+- **Credential files are ignored**: an `auth-user-pass creds.txt` line loses its file name, and the user types the user name and the password.
+- **Sign-in in the browser** (OpenVPN `WEB_AUTH`) is not possible on the sign-in screen. A server that asks for it ends the attempt with **Web sign-in is not available on the sign-in screen**.
+
+A file that cannot be used is **left out of the tile without a message there**. The reason goes to the service's log, `C:\ProgramData\WinVPN\service.log`, as a line starting with `pre-logon:`, in the sign-in screen's language, for example `pre-logon: Home.conf: Only OpenVPN configs can be used on the sign-in screen` or `pre-logon: Office.ovpn: Not allowed on the sign-in screen: script-security`. If no config can be used, there is no tile at all.
+
+Each config is one tile, named after its file without the extension (`Office.ovpn` → "Office"). The tile asks only for what the config needs: the user name and the password (`auth-user-pass`), the private key's password (an encrypted key), and a **One-time code** when the config has a `static-challenge` line (the challenge's text is shown above the arrow).
+
+### 18.4 Using it
+
+1. On the sign-in screen, click the **Network sign-in** button (bottom right; Windows shows it when a pre-logon access provider is installed).
+2. Choose the config's tile, fill in the fields and press the arrow. The tile says **Connecting…**.
+3. If the server asks for a code during the connection (a dynamic challenge, MFA), a **One-time code** field appears with the server's text. Type the code and press the arrow again. A code that is not accepted keeps the field and says why.
+4. **Connected. You can sign in to Windows now.** Windows returns to the sign-in tiles: sign in as usual.
+
+If the connection fails (a wrong password, a server that does not answer), the tile shows the reason and the fields stay, so the user can try again. One attempt lasts at most 60 seconds (the time spent typing a code does not count); then it stops with **The connection attempt timed out**. **Cancel** stops the attempt.
+
+Only one pre-logon connection runs at a time. While one runs, its own tile says **Connected. You can sign in to Windows now. Press the arrow to disconnect it.**, and the other tiles say **A pre-logon connection is already running. Press the arrow to disconnect it.** On the sign-in screen only the arrow takes the running connection down: opening a tile never does.
+
+If the tile says **The WinVPN Service is not available**, the service is not running yet or has stopped. At start the tile asks again after a few seconds. Signing in with a password works as always.
+
+### 18.5 After sign-in
+
+The connection stays up when the user signs in, and it becomes that user's: it passes to the first user who signs in on the sign-in screen it was started from. In WinVPN it is a separate row above the folders, with the config's name and the type **Pre-logon**. Its state, traffic and log can be seen in the Connections window, and **Disconnect** (or the switch in the popover) takes it down; it cannot be edited or connected again from the app. It goes down when that user signs out, when it is disconnected, or when the WinVPN Service stops. Other users of the PC never see it.
+
+### 18.6 Group Policy and Intune
+
+**Turning it on.** Install WinVPN with `ADDLOCAL=ALL`, on new PCs and for updates alike (`PRELOGON=1` works only at a first install, see [18.1](#181-turning-it-on)):
+
+- **Intune:** add the MSI as a **Line-of-business app** and put `ADDLOCAL=ALL` into its **Command-line arguments**; or install it from a Win32 app with `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL /qn`.
+- **Group Policy:** Software Installation cannot pass properties to an MSI; use a computer startup script (or your deployment tool) that runs `msiexec.exe /i "\\server\share\WinVPN-<version>-x64.msi" ADDLOCAL=ALL /qn`.
+
+**Delivering the configs.** As with the managed configs ([17.3](#173-group-policy), [17.4](#174-intune)), copy the files as SYSTEM:
+
+- **Group Policy:** **Computer Configuration → Preferences → Windows Settings → Files → New → File**. Action **Replace**, **Source file(s)** `\\server\share\vpn\prelogon\Office.ovpn`, **Destination file** `C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn`. One item for each file, also for the files the config references (`ca.crt`, …). The share must be readable by the computer accounts (for example `Domain Computers`: Read) and should not be readable by users, since the files hold the company's keys.
+- **Intune:** a PowerShell platform script with **Run this script using the logged on credentials: No** and **Run script in 64 bit PowerShell Host: Yes**:
+
+```powershell
+# Runs as SYSTEM.
+$dir = Join-Path $env:ProgramData 'WinVPN-Managed\prelogon'
+if (-not (Test-Path $dir)) { exit 1 }   # the WinVPN Service has not created it yet
+Copy-Item '\\server\share\vpn\prelogon\*' $dir -Force
+```
+
+The script stops when the folder does not exist yet: a folder it created itself would inherit the permissions of `WinVPN-Managed`, which users can read, and the service would ignore it. `Copy-Item` (unlike `Move-Item`) gives the files the folder's permissions.
+
+To withdraw a config, delete its file. The sign-in screen reads the folder every time it shows the tiles.
+
+### 18.7 Limits and troubleshooting
+
+- The provider runs inside the sign-in screen. It is kept small, it never blocks signing in with a password, and it is off unless an administrator turns it on.
+- Whether a **domain sign-in** works over the VPN depends on the network: the domain controllers and their DNS names must be reachable through the tunnel. Try it on a test PC first.
+- **No tile** after a restart: check that the feature is installed (`C:\Program Files\WinVPN\WinVPNPLAP.dll` exists), that the folder holds a usable config, and the `pre-logon:` lines in `C:\ProgramData\WinVPN\service.log`.
+- The service's log also records each attempt (`pre-logon: Office up`, `… failed`, `… cancelled`) and the handover at sign-in (`pre-logon connection handed over to the signed-in user`). The connection's own OpenVPN log is in the app's log view after the sign-in, or in `C:\ProgramData\WinVPN\logs` ([6](#6-debug-mode-and-the-log)).

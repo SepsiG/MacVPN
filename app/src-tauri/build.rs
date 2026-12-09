@@ -145,6 +145,8 @@ const COMMANDS: &[&str] = &[
     "publication_copy_subscription",
     "publication_forget",
     "catalog_copy_team_key",
+    "managed_view",
+    "managed_sync_now",
 ];
 
 fn main() {

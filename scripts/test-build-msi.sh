@@ -4,9 +4,9 @@
 # folder that does not exist yet (a first build) passes. Also checks that a build checks the tools before
 # `tauri build` runs and again after it; the WinVPN Service's fragment (--service-fragment: the rendering, its
 # refusals, the config JSON), the committed template's service settings (no failure actions), the gate that keeps
-# MsiServiceConfigFailureActions out of the MSI, pe-imports.mjs' --machine and --subsystem, that the service exe and
-# wireguard.dll are gated before and after `tauri build`, and the app gate's debug markers (the updater's
-# --test-install-msi). Security review part 2: the template's install-folder pin, dialog skip and SDDL (P2-M2), and
+# MsiServiceConfigFailureActions out of the MSI, pe-imports.mjs' --machine, --subsystem and --exports, that the
+# service exe and wireguard.dll are gated before and after `tauri build`, and the app gate's debug markers (the
+# updater's --test-install-msi). Security review part 2: the template's install-folder pin, dialog skip and SDDL (P2-M2), and
 # the MSI table gates (--check-msi-rows: Upgrade and LaunchCondition for P2-L2, MsiLockPermissionsEx, the sequences
 # and WelcomeDlg's NewDialog for P2-M2) on good and bad rows; the custom-action pin of the embedded WebView2
 # bootstrapper and its signature gate (P2-L1).
@@ -69,11 +69,13 @@ check "and again after it" test "$after" -gt "$tauri"
 TEMPLATE="$PWD/app/src-tauri/wix/service.wxs.in"
 EXE_W='C:\Users\dev\work\target\winvpn-wix\x64\files\WinVPNService.exe'
 DLL_W='C:\Users\dev\work\target\winvpn-wix\x64\files\wireguard.dll'
-frag() { "$SCRIPT" --service-fragment "$1" "$2" "$3" "$WORK/service.wxs" 2>&1; }
+PLAP_W='C:\Users\dev\work\target\winvpn-wix\x64\files\WinVPNPLAP.dll'
+frag() { "$SCRIPT" --service-fragment "$1" "$2" "$3" "$PLAP_W" "$WORK/service.wxs" 2>&1; }
 status=0; out="$(frag "$TEMPLATE" "$EXE_W" "$DLL_W")" || status=$?
 check "the fragment renders" test "$status" = 0
 check "the service exe is its source" grep -qF "Source=\"$EXE_W\"" "$WORK/service.wxs"
 check "wireguard.dll is its source" grep -qF "Source=\"$DLL_W\"" "$WORK/service.wxs"
+check "the pre-logon DLL is its source" grep -qF "Source=\"$PLAP_W\"" "$WORK/service.wxs"
 no_placeholder() { ! grep -qE '@[A-Za-z0-9_]+@' "$1"; }
 check "no placeholder is left" no_placeholder "$WORK/service.wxs"
 json="$(tail -n 1 <<<"$out")"
@@ -99,6 +101,9 @@ for bad in 'target\mvpn.exe' '/c/Users/dev/mvpn.exe' 'C:\a"b\mvpn.exe' 'C:\a&b\m
   check "the path $bad is refused" test "$status" != 0
   check "  with the reason" has "$out" "not an absolute Windows path of plain characters"
 done
+status=0; out="$("$SCRIPT" --service-fragment "$TEMPLATE" "$EXE_W" "$DLL_W" 'target\WinVPNPLAP.dll' "$WORK/service.wxs" 2>&1)" || status=$?
+check "a relative pre-logon DLL path is refused" test "$status" != 0
+check "  with the reason" has "$out" "not an absolute Windows path of plain characters"
 
 # The committed template: the service as the plan fixes it (LocalSystem, automatic, own process, `service`, start on
 # install, stop on install and uninstall, delete on uninstall) and fixed component GUIDs.
@@ -107,8 +112,8 @@ check "the template installs the service as LocalSystem" has "$t" 'Name="WinVPN"
 check "  own process, automatic, LocalSystem" has "$t" 'Type="ownProcess" Start="auto" Account="LocalSystem"'
 check "  with the argument service" has "$t" 'Arguments="service" Vital="yes"'
 check "  controlled on install and uninstall" has "$t" 'Start="install" Stop="both" Remove="uninstall" Wait="yes"'
-check "  each placeholder once" test "$(grep -c '@SERVICE_EXE@' "$TEMPLATE"):$(grep -c '@WIREGUARD_DLL@' "$TEMPLATE")" = 1:1
-check "  three fixed GUIDs" test "$(grep -cE 'Guid="\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}"' "$TEMPLATE")" = 3
+check "  each placeholder once" test "$(grep -c '@SERVICE_EXE@' "$TEMPLATE"):$(grep -c '@WIREGUARD_DLL@' "$TEMPLATE"):$(grep -c '@PLAP_DLL@' "$TEMPLATE")" = 1:1:1
+check "  four fixed component GUIDs" test "$(grep -cE 'Guid="\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}"' "$TEMPLATE")" = 4
 no_custom_action() { ! perl -0pe 's/<!--.*?-->//gs' "$1" | grep -qiE 'CustomAction|ProgramData|CommonAppData|RemoveFolder|util:'; }
 check "  no custom action element, no ProgramData (outside comments)" no_custom_action "$TEMPLATE"
 # The install folder (security review part 2, P2-M2): pinned to Program Files in both sequences, the folder dialog
@@ -117,6 +122,18 @@ uncommented="$(perl -0pe 's/<!--.*?-->//gs' "$TEMPLATE")"
 check "  INSTALLDIR is pinned to Program Files before CostFinalize, in both sequences" has "$uncommented" \
   '<SetProperty Id="INSTALLDIR" Value="[ProgramFiles64Folder]WinVPN\" Before="CostFinalize" Sequence="both" />'
 check "  the only SetProperty" test "$(grep -c '<SetProperty' <<<"$uncommented")" = 1
+# The pre-logon provider (pre-logon plan, Task 17): its own feature, off unless asked for, the COM class and the
+# PLAP key in its component, which only that feature installs.
+check "  the PreLogon feature is off unless asked for" has "$uncommented" '<Feature Id="PreLogon" Title="Pre-logon VPN"'
+check "  level 1000, on with PRELOGON=1" has "$uncommented" '<Condition Level="1">PRELOGON="1"</Condition>'
+check "  Level 1000" perl -0ne 'exit(/<Feature Id="PreLogon"[^>]*\sLevel="1000"/ ? 0 : 1)' <<<"$uncommented"
+check "  the provider's CLSID" test "$(grep -c '{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}' <<<"$uncommented")" = 2
+check "  registered as a PLAP" has "$uncommented" 'Key="Software\Microsoft\Windows\CurrentVersion\Authentication\PLAP Providers\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}"'
+check "  in-process, Apartment" has "$uncommented" '<RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />'
+check "  the server is the installed DLL" has "$uncommented" '<RegistryValue Type="string" Value="[#WinVPNPLAPDll]" />'
+check "  only the PreLogon feature installs it" test "$(grep -c '<ComponentRef Id="WinVPNPLAPDll" />' <<<"$uncommented")" = 1
+check "  inside the PreLogon feature" \
+  perl -0ne 'exit(/<Feature Id="PreLogon"[^>]*>\s*<ComponentRef Id="WinVPNPLAPDll" \/>/ ? 0 : 1)' <<<"$uncommented"
 check "  WelcomeDlg skips the folder dialog" has "$uncommented" \
   '<Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3">1</Publish>'
 check "  VerifyReadyDlg goes back to WelcomeDlg" has "$uncommented" \
@@ -179,10 +196,21 @@ welcome="InstallDirDlg\tNOT Installed\t1\nVerifyReadyDlg\tInstalled AND PATCH\t1
 check "dialog gate: WelcomeDlg straight to VerifyReadyDlg passes" gate_ok "$welcome" welcome
 check "  the folder dialog last fails" gate_fails "InstallDirDlg\t1\t2\nVerifyReadyDlg\t1\t3\nInstallDirDlg\t1\t4\n" welcome
 check "  a condition on the skip fails" gate_fails "InstallDirDlg\t1\t2\nVerifyReadyDlg\tNOT Installed\t3\n" welcome
+# The pre-logon DLL's component (Directory_, KeyPath, Attributes): INSTALLDIR, its own file the key path, and 64-bit
+# (bit 256, msidbComponentAttributes64bit: its COM class and PLAP key go into the 64-bit registry view LogonUI reads).
+check "plap component gate: INSTALLDIR, its key path, 64-bit passes" gate_ok 'INSTALLDIR\tWinVPNPLAPDll\t256\n' plap-component
+check "  with other bits besides 256 passes" gate_ok 'INSTALLDIR\tWinVPNPLAPDll\t264\n' plap-component
+check "  without bit 256 fails" gate_fails 'INSTALLDIR\tWinVPNPLAPDll\t0\n' plap-component
+check "  other bits without 256 fail" gate_fails 'INSTALLDIR\tWinVPNPLAPDll\t520\n' plap-component
+check "  a non-numeric attribute fails" gate_fails 'INSTALLDIR\tWinVPNPLAPDll\tx256\n' plap-component
+check "  another folder fails" gate_fails 'ProgramMenuFolder\tWinVPNPLAPDll\t256\n' plap-component
+check "  another key path fails" gate_fails 'INSTALLDIR\tWinVPNServiceExe\t256\n' plap-component
+check "  no row fails" gate_fails '' plap-component
+check "  two rows fail" gate_fails 'INSTALLDIR\tWinVPNPLAPDll\t256\nINSTALLDIR\tWinVPNPLAPDll\t256\n' plap-component
 check "an unknown table check fails" gate_fails '' other
 
 # The build runs them all on the MSI.
-for what in upgrade launch lock sequence welcome; do
+for what in upgrade launch lock sequence welcome plap-component; do
   check "  the build runs the $what gate" grep -qE "check_msi_rows $what " "$SCRIPT"
 done
 check "  LockPermissions must stay empty" grep -qF "'LockPermissions'" "$SCRIPT"
@@ -201,6 +229,35 @@ node -e '
   require("fs").writeFileSync(process.argv[1], b);' "$WORK/pe.bin"
 check "pe-imports.mjs --machine" test "$(node scripts/pe-imports.mjs --machine "$WORK/pe.bin")" = aa64
 check "pe-imports.mjs --subsystem" test "$(node scripts/pe-imports.mjs --subsystem "$WORK/pe.bin")" = 3
+# pe-imports.mjs --exports on a minimal PE32+ DLL: one section (RVA 0x1000 at file offset 0x200) holding the export
+# directory (data directory 0), its name pointer table and the names; printed sorted, one per line.
+pe_dll() { # OUT, export names...
+  node -e '
+    const names = process.argv.slice(2);
+    const b = Buffer.alloc(0x400); b.write("MZ", 0, "latin1"); b.writeUInt32LE(0x80, 0x3c);
+    b.write("PE\0\0", 0x80, "latin1"); b.writeUInt16LE(0xaa64, 0x84); b.writeUInt16LE(1, 0x86);
+    b.writeUInt16LE(0xf0, 0x84 + 16); b.writeUInt16LE(0x20b, 0x98);
+    const sec = 0x98 + 0xf0;
+    b.writeUInt32LE(0x200, sec + 8); b.writeUInt32LE(0x1000, sec + 12); b.writeUInt32LE(0x200, sec + 16);
+    b.writeUInt32LE(0x200, sec + 20);
+    const file = (rva) => rva - 0x1000 + 0x200;
+    if (names.length) {
+      b.writeUInt32LE(0x1000, 0x98 + 112); b.writeUInt32LE(0x100, 0x98 + 112 + 4);
+      b.writeUInt32LE(names.length, file(0x1000) + 24); b.writeUInt32LE(0x1040, file(0x1000) + 32);
+      let at = 0x1080;
+      names.forEach((n, i) => {
+        b.writeUInt32LE(at, file(0x1040) + 4 * i); b.write(n + "\0", file(at), "latin1"); at += n.length + 1;
+      });
+    }
+    require("fs").writeFileSync(process.argv[1], b);' "$@"
+}
+pe_dll "$WORK/dll.bin" DllGetClassObject DllCanUnloadNow
+check "pe-imports.mjs --exports" test "$(node scripts/pe-imports.mjs --exports "$WORK/dll.bin")" = "$(printf 'DllCanUnloadNow\nDllGetClassObject')"
+pe_dll "$WORK/dll.bin" DllCanUnloadNow DllGetClassObject DllRegisterServer
+check "  a third export is listed" test "$(node scripts/pe-imports.mjs --exports "$WORK/dll.bin" | wc -l | tr -d ' ')" = 3
+pe_dll "$WORK/dll.bin"
+no_exports() { local out; out="$(node scripts/pe-imports.mjs --exports "$1")" && [ -z "$out" ]; }
+check "  none: nothing printed" no_exports "$WORK/dll.bin"
 
 # In a build the service and wireguard.dll are gated before `tauri build` and again unpacked from the MSI.
 first_gate="$(grep -n '^  gate_service_exe ' "$SCRIPT" | head -1 | cut -d: -f1)"
@@ -211,6 +268,23 @@ check "the service exe is gated before tauri build" test "$first_gate" -lt "$tau
 check "  and after it" test "$last_gate" -gt "$tauri"
 check "wireguard.dll is gated before tauri build" test "$first_dll" -lt "$tauri"
 check "  and after it" test "$last_dll" -gt "$tauri"
+first_plap="$(grep -n '^  gate_plap_dll ' "$SCRIPT" | head -1 | cut -d: -f1 || true)"
+last_plap="$(grep -n '^  gate_plap_dll ' "$SCRIPT" | tail -1 | cut -d: -f1 || true)"
+check "the pre-logon DLL is gated before tauri build" test "${first_plap:-0}" -gt 0 -a "${first_plap:-0}" -lt "$tauri"
+check "  and after it" test "${last_plap:-0}" -gt "$tauri"
+check "  its imports are pinned" grep -qE '^PLAP_IMPORTS=\(' "$SCRIPT"
+no_vcruntime() { ! sed -n '/^PLAP_IMPORTS=(/,/^)/p' "$SCRIPT" | grep -qi vcruntime; }
+check "  never vcruntime140.dll (LogonUI's machine may not have it)" no_vcruntime
+check "  the provider links the VC runtime statically" grep -qF 'rustc-link-arg-cdylib=/DEFAULTLIB:{lib}' crates/plap/build.rs
+plap_exports="$(grep -E '^PLAP_EXPORTS=\(' "$SCRIPT" || true)"
+check "  its exports are pinned: exactly the two COM entry points" test "$plap_exports" = 'PLAP_EXPORTS=(DllCanUnloadNow DllGetClassObject)'
+# shellcheck disable=SC2016 # the script's text, not an expansion
+check "  read from the export table" grep -qF 'node scripts/pe-imports.mjs --exports "$1"' "$SCRIPT"
+plap_markers="$(grep -E '^PLAP_DEBUG_MARKERS=\(' "$SCRIPT" || true)"
+check "  the test pipe is a debug marker" has "$plap_markers" "WinVPN-test-"
+check "the build checks the PreLogon feature row" grep -qF "WHERE \\\`Feature\\\`='PreLogon'" "$SCRIPT"
+check "  its condition" grep -qF "'PreLogon\\t1\\tPRELOGON=\"1\"'" "$SCRIPT"
+check "  and its registry rows" grep -qF 'die "the MSI'"'"'s pre-logon registry rows are' "$SCRIPT"
 # shellcheck disable=SC2016 # the script's text, not an expansion
 check "tauri build gets the service's config" grep -qF -- '--config "$WIX_CONFIG"' "$SCRIPT"
 

@@ -1,4 +1,7 @@
 drwxr-xr-x ./
+drwxr-xr-x ./etc/
+drwxr-xr-x ./etc/linvpn/
+drwxr-xr-x ./etc/linvpn/managed/
 drwxr-xr-x ./usr/
 drwxr-xr-x ./usr/bin/
 -rwxr-xr-x ./usr/bin/linvpn

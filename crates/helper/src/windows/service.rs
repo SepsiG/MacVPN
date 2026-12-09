@@ -11,26 +11,36 @@
 //! DNS (service version 2): with a DNS manager ([`Host::dns`]) a connection's DNS settings (the `dns-*` lines of
 //! `up`) are applied after connect and released at `down`; `dns-check` probes again; SSTP, dialled by the app, gets
 //! its DNS through `dns-apply` and `dns-release`, owned by the SID that applied it (see `windows::dns`).
+//!
+//! Pre-logon (service version 3): with a [`PrelogonSource`] ([`Host::prelogon`]) the sign-in screen's credential
+//! provider (SYSTEM) lists the admin-only pre-logon folder and runs one of its configs through the same `up`,
+//! `respond` and `down` paths under the reserved owner [`PRELOGON_OWNER`]; at the Windows sign-in
+//! ([`Service::hand_over_prelogon`]) the connection and its log become the signed-in user's, and that user's
+//! `status` marks it (`"prelogon":"<name>"`). See `windows::prelogon`.
 
 use crate::shared::framing::{self, Secrets};
 use crate::shared::l10n::tr;
 use crate::shared::mask::Masker;
-use crate::shared::status_json::{self, StatusLine};
+use crate::shared::status_json::StatusLine;
 use crate::shared::{cli, respond, validate};
 use crate::windows::diagnostics::{self, PeerStatus, Snapshot};
 use crate::windows::dns::{self, Connect, Lines, Manager, VpnDns};
+use crate::windows::prelogon::{self, PRELOGON_OWNER, Phase, UpSecrets};
 use macvpn_core::l10n::with_language;
 use macvpn_core::liveness::{LIVENESS, Liveness};
+use macvpn_core::mfa::AuthUIState;
 use macvpn_core::models::VPNKind;
 use macvpn_core::service_proto::{
-    CLEAR_LOG, DNS_APPLY, DNS_CHECK, DNS_RELEASE, DnsApply, EngineFacts, EngineUpdate, LogSlice, Request, Response,
-    SERVICE_VERSION, UPDATE_BUSY, WIREGUARD_CHECK, WIREGUARD_UPDATE,
+    CLEAR_LOG, DNS_APPLY, DNS_CHECK, DNS_RELEASE, DnsApply, EngineFacts, EngineUpdate, LogSlice, PRELOGON_DOWN,
+    PRELOGON_LIST, PRELOGON_RESPOND, PRELOGON_STATUS, PRELOGON_UP, Request, Response, SERVICE_VERSION, UPDATE_BUSY,
+    WIREGUARD_CHECK, WIREGUARD_UPDATE,
 };
 use macvpn_core::status::DnsState;
 use macvpn_core::traffic::{ByteCount, TRAFFIC};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use zeroize::Zeroizing;
 
 /// Connections one user may have at a time.
 pub const MAX_PER_USER: usize = 8;
@@ -48,10 +58,13 @@ const AUTH_STATE_MAX: usize = 8192;
 // Every limit of the past logs leaves room for the running connections (which are never evicted).
 const _: () = assert!(MAX_LOGS_PER_USER >= MAX_PER_USER && MAX_LOGS_TOTAL >= MAX_TOTAL);
 
-/// Who sent the request: the SID from the client's token (string form).
+/// Who sent the request: the SID from the client's token (string form) and the client process' session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
+    /// The SID of the client's token (string form).
     pub sid: String,
+    /// The Windows session of the client process (`None`: unknown). The pre-logon handover targets it.
+    pub session: Option<u32>,
 }
 
 /// One line sink of a connection's log; every line is masked by the sink.
@@ -179,6 +192,50 @@ pub trait Host: Send + Sync {
     fn now(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
     }
+    /// The pre-logon folder (plan R2). `None` (the default): every pre-logon request gets the usage error.
+    fn prelogon(&self) -> Option<&dyn PrelogonSource> {
+        None
+    }
+}
+
+/// The pre-logon folder and the rule for who may use it (spec 3.2).
+pub trait PrelogonSource: Send + Sync {
+    /// Whether `caller` is the sign-in screen's credential provider (production: SYSTEM, `S-1-5-18`).
+    fn is_prelogon_caller(&self, caller: &Caller) -> bool;
+    /// The folder's configs now (scanned, trust-checked and prepared), in the request's language.
+    fn list(&self) -> prelogon::PrelogonList;
+    /// One `service.log` line.
+    fn log(&self, line: &str);
+    /// Whether user `sid` still has a Windows session. A handed-over pre-logon connection whose user has none is
+    /// stale: the sign-in screen sees it and may take it down. `true` when the sessions cannot be read.
+    fn has_session(&self, sid: &str) -> bool;
+}
+
+/// The pre-logon connection (plan R3, R13): at most one.
+struct PrelogonRecord {
+    /// The connection id ([`prelogon::connection_id`]).
+    id: String,
+    file_id: String,
+    /// The name `status` marks it with.
+    name: String,
+    /// The sign-in screen's session: the handover goes to the user who signs in there.
+    session: u32,
+    /// [`PRELOGON_OWNER`] until the handover, then the user's SID.
+    owner: String,
+    /// Which `prelogon-up` made it (only that one's `up` may change its attempt).
+    seq: u64,
+    attempt: Attempt,
+}
+
+/// Where the record's `prelogon-up` is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Attempt {
+    /// Its `up` runs. `cancelled`: a `prelogon-down` came meanwhile; the attempt ends with nothing running.
+    Connecting { cancelled: bool },
+    /// Its `up` succeeded: the connection runs while `owned` has it.
+    Up,
+    /// Its `up` failed (the reason; nothing of it runs). Kept until the next `prelogon-up` or `prelogon-down`.
+    Failed(String),
 }
 
 struct Owned {
@@ -194,9 +251,13 @@ struct LogOwner {
     seq: u64,
 }
 
+/// The request handling of the WinVPN Service over a [`Host`].
 pub struct Service<H: Host> {
     host: H,
-    /// The connections: running, connecting, or whose `down` failed. Lock order: `owned`, `busy`, `log_owner`.
+    /// The sign-in screen's connection (plan R3). Lock order: `prelogon`, `owned`, `busy`, `log_owner`.
+    prelogon: Mutex<Option<PrelogonRecord>>,
+    /// The connections: running, connecting, or whose `down` failed. Lock order: `prelogon`, `owned`, `busy`,
+    /// `log_owner`.
     owned: Mutex<HashMap<String, Owned>>,
     /// The IDs whose `up` is in progress, and whose it is.
     busy: Mutex<HashMap<String, String>>,
@@ -217,7 +278,7 @@ fn usage() -> Response {
     Response::fail(
         2,
         &tr(
-            "Usage: up|down <openvpn|wireguard> <id> [--debug] [--accept-risky a,b] [--lang en|hu] | respond openvpn <id> | status | version | engine | auth-state <id> | log <id> <offset> | clear-log <id> | liveness <id> | traffic <id>",
+            "Usage: up|down <openvpn|wireguard> <id> [--debug] [--accept-risky a,b] [--lang en|hu] | respond openvpn <id> | status | version | engine | auth-state <id> | log <id> <offset> | clear-log <id> | liveness <id> | traffic <id> | prelogon-list | prelogon-up <file-id> | prelogon-status | prelogon-respond | prelogon-down",
             &[],
         ),
     )
@@ -272,6 +333,7 @@ impl<H: Host> Service<H> {
     pub fn new(host: H) -> Service<H> {
         Service {
             host,
+            prelogon: Mutex::default(),
             owned: Mutex::default(),
             busy: Mutex::default(),
             log_owner: Mutex::default(),
@@ -320,6 +382,9 @@ impl<H: Host> Service<H> {
             // Engine updates: nothing of the request but the command is used (the service decides what to fetch).
             WIREGUARD_CHECK if a.kind.is_empty() => self.wireguard_check(),
             WIREGUARD_UPDATE if a.kind.is_empty() => self.wireguard_update(),
+            PRELOGON_LIST | PRELOGON_UP | PRELOGON_STATUS | PRELOGON_RESPOND | PRELOGON_DOWN => {
+                self.prelogon_request(caller, a, body)
+            }
             _ => usage(),
         }
     }
@@ -363,6 +428,8 @@ impl<H: Host> Service<H> {
             m.release_gone(&caller.sid, self.host.now(), &Lines::default());
             m.retry(&Lines::default());
         }
+        // Before the `owned` lock (lock order).
+        let mark = self.prelogon_mark(&caller.sid);
         let mut mine: Vec<(String, VPNKind)> =
             lock(&self.owned).iter().filter(|(_, o)| o.sid == caller.sid).map(|(id, o)| (id.clone(), o.kind)).collect();
         mine.sort_by(|a, b| a.0.cmp(&b.0));
@@ -391,7 +458,7 @@ impl<H: Host> Service<H> {
                 }
             })
             .collect();
-        status_json::render(&lines)
+        prelogon::render_status(&lines, mark.as_ref().map(|(id, name)| (id.as_str(), name.as_str())))
     }
 
     fn up(&self, caller: &Caller, a: &cli::Args, body: &[u8]) -> Response {
@@ -825,13 +892,291 @@ impl<H: Host> Service<H> {
         for sid in self.owners() {
             self.drop_user(&sid);
         }
+        self.drop_user(PRELOGON_OWNER);
         if let Some(m) = self.host.dns() {
             m.release_all(&Lines::default());
         }
     }
 
-    /// The SIDs that own a connection (the host's logoff check).
+    /// The SIDs that own a connection (the host's logoff check); the sign-in screen's [`PRELOGON_OWNER`] is none.
     pub fn owners(&self) -> HashSet<String> {
-        lock(&self.owned).values().map(|o| o.sid.clone()).collect()
+        lock(&self.owned).values().map(|o| o.sid.clone()).filter(|s| s != PRELOGON_OWNER).collect()
+    }
+}
+
+/// The pre-logon requests (spec 3.2; plan R1–R3, R8).
+impl<H: Host> Service<H> {
+    fn prelogon_owner() -> Caller {
+        Caller { sid: PRELOGON_OWNER.to_string(), session: None }
+    }
+
+    fn request(cmd: &str, id: &str) -> cli::Args {
+        cli::Args { cmd: cmd.to_string(), kind: "openvpn".to_string(), id: id.to_string(), ..cli::Args::default() }
+    }
+
+    fn prelogon_request(&self, caller: &Caller, a: &cli::Args, body: &[u8]) -> Response {
+        let Some(source) = self.host.prelogon().filter(|s| s.is_prelogon_caller(caller)) else { return usage() };
+        let plain = a.kind.is_empty() && a.id.is_empty() && !a.debug && !a.accept_risky_set;
+        let up = !a.kind.is_empty() && a.id.is_empty() && !a.debug && !a.accept_risky_set;
+        match a.cmd.as_str() {
+            PRELOGON_LIST if plain => self.prelogon_list(source),
+            PRELOGON_UP if up => self.prelogon_up(source, caller, &a.kind, body),
+            PRELOGON_STATUS if plain => {
+                Response::ok(self.prelogon_phase(source).map_or(Phase::Idle, |(_, p)| p).line())
+            }
+            PRELOGON_RESPOND if plain => self.prelogon_respond(body),
+            PRELOGON_DOWN if plain => self.prelogon_down(source),
+            _ => usage(),
+        }
+    }
+
+    fn prelogon_list(&self, source: &dyn PrelogonSource) -> Response {
+        let mut list = source.list();
+        for line in &list.skipped {
+            source.log(&format!("pre-logon: {line}"));
+        }
+        if let Some(problem) = self.host.problem() {
+            list.folder_problem = Some(problem);
+            list.configs.clear();
+        }
+        let active = self.prelogon_phase(source);
+        Response::ok(prelogon::render_list(&list, active.as_ref().map(|(f, p)| (f.as_str(), p))))
+    }
+
+    fn prelogon_up(&self, source: &dyn PrelogonSource, caller: &Caller, file_id: &str, body: &[u8]) -> Response {
+        let Some(secrets) = UpSecrets::parse(body) else { return Response::fail(2, &tr("Invalid input", &[])) };
+        // The handover needs the sign-in screen's session: without it any session's logon would take the tunnel.
+        let Some(session) = caller.session else {
+            return Response::fail(1, &tr("The sign-in screen's session cannot be read", &[]));
+        };
+        if let Some(problem) = self.host.problem() {
+            return Response::fail(1, &problem);
+        }
+        let list = source.list();
+        if let Some(problem) = list.folder_problem {
+            return Response::fail(1, &problem);
+        }
+        let Some(config) = list.find(file_id) else {
+            return Response::fail(1, &tr("This pre-logon config is no longer available", &[]));
+        };
+        let frame = match prelogon::up_frame(config, &secrets) {
+            Ok(f) => f,
+            Err(m) => return Response::fail(1, &m),
+        };
+        let id = prelogon::connection_id(file_id);
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
+        {
+            // The slot is taken under the record's lock: a racing `prelogon-up` sees it, a `prelogon-down` cancels it.
+            let mut record = lock(&self.prelogon);
+            if record.as_ref().is_some_and(|r| self.prelogon_blocks(r)) || self.is_recorded(&id) {
+                return Response::fail(1, &tr("A pre-logon connection is already running", &[]));
+            }
+            *record = Some(PrelogonRecord {
+                id: id.clone(),
+                file_id: file_id.to_string(),
+                name: config.name.clone(),
+                session,
+                owner: PRELOGON_OWNER.to_string(),
+                seq,
+                attempt: Attempt::Connecting { cancelled: false },
+            });
+        }
+        source.log(&format!("pre-logon: {} up", config.name));
+        let response = self.up(&Self::prelogon_owner(), &Self::request("up", &id), &frame);
+        let cancelled = {
+            let mut record = lock(&self.prelogon);
+            let Some(r) = record.as_mut().filter(|r| r.seq == seq) else { return response };
+            let cancelled = r.attempt == Attempt::Connecting { cancelled: true };
+            if response.code != 0 {
+                let reason = String::from_utf8_lossy(&response.stderr).trim().to_string();
+                // Cancelled and nothing runs: the attempt is over. Otherwise its failure is shown (a connection
+                // whose `down` failed stays recorded, and so visible to `prelogon-down`).
+                if cancelled && !lock(&self.owned).contains_key(&id) {
+                    *record = None;
+                } else {
+                    r.attempt = Attempt::Failed(reason);
+                }
+            } else if !cancelled {
+                r.attempt = Attempt::Up;
+            }
+            cancelled
+        };
+        if response.code != 0 {
+            source.log(&format!("pre-logon: {} failed", config.name));
+            return response;
+        }
+        if cancelled {
+            // A `prelogon-down` came before the connection was recorded: it must not run on. The record stays
+            // "cancelled" meanwhile, so no logon takes it over.
+            source.log(&format!("pre-logon: {} cancelled", config.name));
+            return self.cancel_up(&id, seq);
+        }
+        response
+    }
+
+    /// The cancelled attempt `seq` connected anyway: its connection goes down and its record goes. If the `down`
+    /// fails, the connection stays the sign-in screen's (a later `prelogon-down` tries again).
+    fn cancel_up(&self, id: &str, seq: u64) -> Response {
+        let down = if lock(&self.owned).contains_key(id) {
+            self.down(&Self::prelogon_owner(), &Self::request("down", id))
+        } else {
+            Response::ok(Vec::new())
+        };
+        let mut record = lock(&self.prelogon);
+        if let Some(r) = record.as_mut().filter(|r| r.seq == seq) {
+            if down.code == 0 {
+                *record = None;
+            } else {
+                r.attempt = Attempt::Up;
+            }
+        }
+        if down.code != 0 {
+            return down;
+        }
+        Response::fail(1, &tr("The connection was taken down while connecting", &[]))
+    }
+
+    /// `id` is recorded (running, connecting, or its `down` failed) or its `up` runs.
+    fn is_recorded(&self, id: &str) -> bool {
+        lock(&self.owned).contains_key(id) || lock(&self.busy).contains_key(id)
+    }
+
+    /// Whether `r` keeps a new `prelogon-up` out: its attempt runs, or its connection is still recorded (the sign-in
+    /// screen's, a handed-over one, or a stale one). Only a failed attempt with nothing left does not.
+    fn prelogon_blocks(&self, r: &PrelogonRecord) -> bool {
+        matches!(r.attempt, Attempt::Connecting { .. }) || self.is_recorded(&r.id)
+    }
+
+    /// Whether the sign-in screen sees `r` as its own: not handed over, or handed over to a user who has no
+    /// session left (stale: it may be listed and taken down there).
+    fn is_screens(source: &dyn PrelogonSource, r: &PrelogonRecord) -> bool {
+        r.owner == PRELOGON_OWNER || !source.has_session(&r.owner)
+    }
+
+    /// The record's file id and phase while the sign-in screen sees it; `None` after the handover or without one.
+    fn prelogon_phase(&self, source: &dyn PrelogonSource) -> Option<(String, Phase)> {
+        let (id, file_id, attempt) = {
+            let record = lock(&self.prelogon);
+            let r = record.as_ref().filter(|r| Self::is_screens(source, r))?;
+            (r.id.clone(), r.file_id.clone(), r.attempt.clone())
+        };
+        let (failed, run) = match &attempt {
+            Attempt::Failed(reason) => (Some(reason.as_str()), None),
+            // Before `up` records it, the attempt is still connecting.
+            Attempt::Connecting { .. } => (None, Some(self.run_state_of(&id).unwrap_or("connecting"))),
+            Attempt::Up => (None, self.run_state_of(&id)),
+        };
+        let auth = match run {
+            Some("connecting") => self.prelogon_auth(&id),
+            _ => None,
+        };
+        let phase = prelogon::phase(failed, run, auth.as_ref());
+        (phase != Phase::Idle).then_some((file_id, phase))
+    }
+
+    /// The bridge's state of the pre-logon connection `id` (the engine is asked without the service's locks held).
+    fn prelogon_auth(&self, id: &str) -> Option<AuthUIState> {
+        self.host
+            .engine(VPNKind::Openvpn)
+            .and_then(|e| e.auth_state(id))
+            .filter(|j| j.len() <= AUTH_STATE_MAX)
+            .and_then(|j| AuthUIState::parse(&j))
+    }
+
+    /// `status`'s state of a recorded connection (`None`: not recorded), as [`run_state`] computes it.
+    fn run_state_of(&self, id: &str) -> Option<&'static str> {
+        let kind = lock(&self.owned).get(id).map(|o| o.kind)?;
+        let up_running = lock(&self.busy).contains_key(id);
+        let st = self.host.engine(kind).and_then(|e| e.state(id));
+        Some(run_state(st.as_ref(), up_running))
+    }
+
+    /// The live record's connection id (owned by the sign-in screen).
+    fn prelogon_id(&self) -> Option<String> {
+        lock(&self.prelogon).as_ref().filter(|r| r.owner == PRELOGON_OWNER).map(|r| r.id.clone())
+    }
+
+    fn prelogon_respond(&self, body: &[u8]) -> Response {
+        let Some(code) = prelogon::parse_respond(body) else { return Response::fail(2, &tr("Invalid input", &[])) };
+        let Some(id) = self.prelogon_id().filter(|id| lock(&self.owned).contains_key(id)) else {
+            return Response::fail(1, &tr("No pre-logon connection is running", &[]));
+        };
+        let auth = self.prelogon_auth(&id);
+        let Some(payload) = prelogon::respond_kind(auth.as_ref()).stdin_payload(&code).map(Zeroizing::new) else {
+            return Response::fail(1, &tr("Invalid response", &[]));
+        };
+        self.respond(&Self::prelogon_owner(), &Self::request("respond", &id), payload.as_bytes())
+    }
+
+    /// `WTS_SESSION_LOGON` (plan R13): the user `sid` signed in on `session`. The sign-in screen's running
+    /// connection of that session becomes `sid`'s, with its log (not one being cancelled). `true` when it did.
+    pub fn hand_over_prelogon(&self, session: u32, sid: &str) -> bool {
+        let mut record = lock(&self.prelogon);
+        let Some(r) = record.as_mut().filter(|r| r.owner == PRELOGON_OWNER && Self::live(&r.attempt)) else {
+            return false;
+        };
+        if r.session != session {
+            return false;
+        }
+        let mut owned = lock(&self.owned);
+        let Some(o) = owned.get_mut(&r.id).filter(|o| o.sid == PRELOGON_OWNER) else { return false };
+        o.sid = sid.to_string();
+        drop(owned);
+        if let Some(l) = lock(&self.log_owner).get_mut(&r.id) {
+            l.sid = sid.to_string();
+        }
+        r.owner = sid.to_string();
+        true
+    }
+
+    /// A sign-in screen connection runs and nobody took it over yet (the logon event reads the user only then).
+    pub fn prelogon_waiting(&self) -> bool {
+        lock(&self.prelogon).as_ref().is_some_and(|r| r.owner == PRELOGON_OWNER && Self::live(&r.attempt))
+    }
+
+    /// The attempt runs or ran and is neither failed nor cancelled.
+    fn live(attempt: &Attempt) -> bool {
+        matches!(attempt, Attempt::Up | Attempt::Connecting { cancelled: false })
+    }
+
+    /// The handed-over connection `status` marks for `sid`: its id and name. A record whose connection is gone
+    /// is dropped here.
+    fn prelogon_mark(&self, sid: &str) -> Option<(String, String)> {
+        let mut record = lock(&self.prelogon);
+        let r = record.as_ref().filter(|r| r.owner != PRELOGON_OWNER)?;
+        let owned = lock(&self.owned).get(&r.id).is_some_and(|o| o.sid == r.owner);
+        if !owned {
+            *record = None;
+            return None;
+        }
+        (r.owner == sid).then(|| (r.id.clone(), r.name.clone()))
+    }
+
+    /// `prelogon-down`: the sign-in screen's connection (or a stale handed-over one) goes down. An attempt still
+    /// connecting is cancelled: its `prelogon-up` takes down whatever its `up` brings up.
+    fn prelogon_down(&self, source: &dyn PrelogonSource) -> Response {
+        let (id, owner, connecting) = {
+            let mut record = lock(&self.prelogon);
+            let Some(r) = record.as_mut().filter(|r| Self::is_screens(source, r)) else {
+                return Response::ok(Vec::new());
+            };
+            let connecting = matches!(r.attempt, Attempt::Connecting { .. });
+            if connecting {
+                r.attempt = Attempt::Connecting { cancelled: true };
+            }
+            (r.id.clone(), r.owner.clone(), connecting)
+        };
+        let response = if lock(&self.owned).contains_key(&id) {
+            self.down(&Caller { sid: owner.clone(), session: None }, &Self::request("down", &id))
+        } else {
+            Response::ok(Vec::new())
+        };
+        if response.code == 0 && !connecting {
+            let mut record = lock(&self.prelogon);
+            if record.as_ref().is_some_and(|r| r.id == id && r.owner == owner) {
+                *record = None;
+            }
+        }
+        response
     }
 }

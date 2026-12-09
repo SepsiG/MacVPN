@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod dns;
 pub mod install_dir;
 pub mod logs;
+pub mod prelogon;
 pub mod ras_logoff;
 pub mod recovery;
 pub mod service;

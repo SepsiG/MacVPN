@@ -354,6 +354,11 @@ fn restored(state: &Arc<AppState>) {
     state.connections.system_services_changed();
     crate::vault::sync_native_profiles(state);
     state.publisher.mark();
+    // The scheduler plans again (it may sleep without a timer): a restored subscription this run has not tried
+    // yet downloads at once; one it already tried waits for its interval.
+    state.catalog.service.reschedule();
+    // The managed folder syncs: the restored managed connections follow this machine's folder again.
+    state.managed.request();
 }
 
 /// Applies the ticked preferences (by name; the values are the backup's). Returns the ones that failed.

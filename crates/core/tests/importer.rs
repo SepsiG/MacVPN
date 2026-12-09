@@ -1037,3 +1037,33 @@ fn single_type_files_inline_byte_for_byte() {
     let out = env.inline("cert c.crt\nkey c.key\n").unwrap();
     assert_eq!(out.config, format!("<cert>\n{}\n</cert>\n<key>\n{}\n</key>\n", CERT.trim_end(), KEY.trim_end()));
 }
+
+/// A profile made for the Windows OpenVPN GUI's pre-logon mode carries `management*` lines. The app runs OpenVPN
+/// with its own management interface, so the import comments them out (keeping the text) instead of failing.
+#[test]
+fn management_lines_are_commented_out_on_import() {
+    let env = Env::new();
+    let text = "client\nremote a 1194\nmanagement 127.0.0.1 25340\n  MANAGEMENT-hold\nmanagement-query-passwords\n\
+                <ca>\nmanagement-hold\n</ca>\n<connection>\nremote b 1194\nmanagement-hold\n</connection>\n";
+    let prepared = importer::prepare("prelogon.ovpn", text, &env.dir).unwrap();
+    assert_eq!(
+        prepared.config,
+        "client\nremote a 1194\n\
+         # [disabled on import] management 127.0.0.1 25340\n\
+         # [disabled on import] MANAGEMENT-hold\n\
+         # [disabled on import] management-query-passwords\n\
+         <ca>\nmanagement-hold\n</ca>\n<connection>\nremote b 1194\n\
+         # [disabled on import] management-hold\n</connection>\n"
+    );
+    assert_eq!(prepared.issues, []);
+    assert!(prepared.risky.is_empty());
+}
+
+/// Only the `management*` family is touched: other forbidden lines still block the import.
+#[test]
+fn other_forbidden_lines_are_still_reported() {
+    let env = Env::new();
+    let prepared =
+        importer::prepare("x.ovpn", "client\nremote a 1194\nmanagement 127.0.0.1 1\nplugin x.so\n", &env.dir).unwrap();
+    assert_eq!(lines(&prepared.issues), [4]);
+}

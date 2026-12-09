@@ -8,6 +8,7 @@
   import { statusLine, statusText } from './status';
   import TypeIcon from './TypeIcon.svelte';
   import TeamBadge from './catalog/TeamBadge.svelte';
+  import { removalText } from './catalog/status';
   import TrafficLine from './TrafficLine.svelte';
   import type { TrafficView } from './traffic';
 
@@ -44,7 +45,7 @@
           <path d="M9.8 1.5l4.7 4.7-1.4 1.4-.9-.4-2.6 2.6.3 2.7-1.4 1.4-2.8-2.8-3 3-.9-.9 3-3-2.8-2.8 1.4-1.4 2.7.3 2.6-2.6-.4-.9z" fill="currentColor" />
         </svg>
       {/if}
-      {#if row.catalog}<TeamBadge name={row.catalog.name} />{/if}
+      {#if row.catalog}<TeamBadge name={row.catalog.name} managed={row.catalog.managed} />{/if}
     </div>
     <div class="subtitle" title={statusText(line)}>
       <span class="type">{line.type}</span>{#if line.status}<span class="dot" aria-hidden="true">·</span><span class="status">{line.status}</span>{/if}
@@ -62,7 +63,7 @@
       <div class="traffic-row"><TrafficLine {traffic} /></div>
     {/if}
     {#if row.catalog?.pendingRemoval}
-      <div class="removal">{tr('Removed from the team catalog — disappears after you disconnect')}</div>
+      <div class="removal">{removalText(row.catalog?.managed)}</div>
     {/if}
     {#if row.heldBy.length > 0}
       <div class="held">{tr('Held by %@', row.heldBy.join(', '))}</div>

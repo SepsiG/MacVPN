@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-managed-view"
+description = "Enables the managed_view command without any pre-configured scope."
+commands.allow = ["managed_view"]
+
+[[permission]]
+identifier = "deny-managed-view"
+description = "Denies the managed_view command without any pre-configured scope."
+commands.deny = ["managed_view"]

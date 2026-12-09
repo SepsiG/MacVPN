@@ -1495,11 +1495,16 @@ impl RestorePlan {
 type CatalogLosses = (Vec<String>, Vec<AdminKeyRole>, Vec<String>);
 
 /// What "Replace everything" loses of the team catalog side (see [`replace`]): the subscriptions not in the
-/// backup, the admin key roles the backup holds another key for, the publications the backup has its own of.
+/// backup, the admin key roles the backup holds another key for, the publications the backup has its own of. The
+/// managed folder's subscription is no loss: the next sync of the folder brings it back.
 fn catalog_losses(vault: &Vault, payload: &BackupPayload) -> Result<CatalogLosses, VaultError> {
     let in_backup: HashSet<Uuid> = payload.subscriptions.iter().map(|s| s.record.catalog_id).collect();
-    let subscriptions =
-        vault.subscriptions()?.into_iter().filter(|s| !in_backup.contains(&s.catalog_id)).map(|s| s.name).collect();
+    let subscriptions = vault
+        .subscriptions()?
+        .into_iter()
+        .filter(|s| s.catalog_id != crate::managed::MANAGED_CATALOG_ID && !in_backup.contains(&s.catalog_id))
+        .map(|s| s.name)
+        .collect();
     let here = vault.admin_keys()?;
     let mut admin_keys = Vec::new();
     for role in [AdminKeyRole::Primary, AdminKeyRole::Backup] {
@@ -2030,6 +2035,13 @@ fn restore_catalog(
             }
             Some(existing) => {
                 let mut record = if overwrite { s.record.clone() } else { existing.clone() };
+                // A file path of another kind of computer (the backup's) never replaces a source that works here;
+                // that source keeps its access token too.
+                let keep_source = !s.record.source.is_usable_here() && existing.source.is_usable_here();
+                if keep_source {
+                    record.source = existing.source.clone();
+                    record.has_bearer = existing.has_bearer;
+                }
                 record.reapply = existing.reapply;
                 record.applied_version = max_version(existing.applied_version, s.record.applied_version);
                 if record.reapply {
@@ -2037,10 +2049,17 @@ fn restore_catalog(
                 }
                 tx.save_subscription_record(&record)?;
                 if overwrite {
-                    conn.execute(
-                        "UPDATE catalog_subscriptions SET team_key = ?2, bearer = ?3 WHERE catalog_id = ?1",
-                        (&key, &s.team_key.as_bytes()[..], s.bearer.as_deref().map(|b| b.as_bytes())),
-                    )?;
+                    if keep_source {
+                        conn.execute(
+                            "UPDATE catalog_subscriptions SET team_key = ?2 WHERE catalog_id = ?1",
+                            (&key, &s.team_key.as_bytes()[..]),
+                        )?;
+                    } else {
+                        conn.execute(
+                            "UPDATE catalog_subscriptions SET team_key = ?2, bearer = ?3 WHERE catalog_id = ?1",
+                            (&key, &s.team_key.as_bytes()[..], s.bearer.as_deref().map(|b| b.as_bytes())),
+                        )?;
+                    }
                     conn.execute(
                         "UPDATE folders SET name = ?2 WHERE id = ?1",
                         (uuid_string(&root_folder_id(id)), &record.name),

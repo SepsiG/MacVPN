@@ -69,6 +69,10 @@
       "hu": "%@-naplo.txt",
       "scope": "app"
     },
+    "%@: %@": {
+      "hu": "%@: %@",
+      "scope": "app"
+    },
     "%@: authentication needed": {
       "hu": "%@: hitelesítés szükséges",
       "scope": "app"
@@ -271,6 +275,13 @@
       "hu": "Egy klienstanúsítvány-fájl legfeljebb 16 KB lehet.",
       "scope": "core"
     },
+    "A pre-logon connection is already running": {
+      "hu": "Már fut egy bejelentkezés előtti kapcsolat",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
     "Another active strongSwan connection already defines %@": {
       "hu": "Egy másik aktív strongSwan-kapcsolat már definiálja ezt: %@",
       "scope": "mvpn",
@@ -356,6 +367,10 @@
         "windows"
       ]
     },
+    "Cannot be read": {
+      "hu": "Nem olvasható",
+      "scope": "app"
+    },
     "Certificate expired": {
       "hu": "A tanúsítvány lejárt",
       "scope": "app"
@@ -413,6 +428,17 @@
       "only": [
         "linux"
       ]
+    },
+    "Fill in every field": {
+      "hu": "Tölts ki minden mezőt",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
+    "Folder": {
+      "hu": "Mappa",
+      "scope": "app"
     },
     "IPv4 address: %@": {
       "hu": "IPv4-cím: %@",
@@ -488,6 +514,10 @@
       "hu": "Elrejtés",
       "scope": "app"
     },
+    "Ignored: unsafe permissions": {
+      "hu": "Kihagyva: nem biztonságos jogosultságok",
+      "scope": "app"
+    },
     "Import Client Certificate…": {
       "hu": "Klienstanúsítvány importálása…",
       "scope": "app"
@@ -499,6 +529,10 @@
     "Imported client certificate": {
       "hu": "Importált klienstanúsítvány",
       "scope": "core"
+    },
+    "In use": {
+      "hu": "Használatban",
+      "scope": "app"
     },
     "Interface keys": {
       "hu": "Interface-kulcsok",
@@ -524,6 +558,18 @@
       "hu": "Kulcstípus",
       "scope": "app"
     },
+    "Last sync": {
+      "hu": "Legutóbbi szinkronizálás",
+      "scope": "app"
+    },
+    "Managed": {
+      "hu": "Felügyelt",
+      "scope": "app"
+    },
+    "Managed configs": {
+      "hu": "Felügyelt konfigurációk",
+      "scope": "app"
+    },
     "No client certificate imported. MacVPN uses the certificates in Homebrew’s etc/swanctl folder.": {
       "hu": "Nincs importált klienstanúsítvány. A MacVPN a Homebrew etc/swanctl mappájában lévő tanúsítványokat használja.",
       "scope": "app",
@@ -537,6 +583,28 @@
         }
       }
     },
+    "No managed folder on this computer": {
+      "hu": "Ezen a gépen nincs felügyelt mappa",
+      "scope": "app"
+    },
+    "No pre-logon connection is running": {
+      "hu": "Nem fut bejelentkezés előtti kapcsolat",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
+    "Not allowed on the sign-in screen: %@": {
+      "hu": "A bejelentkezési képernyőn nem engedélyezett: %@",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
+    "Not present": {
+      "hu": "Nincs",
+      "scope": "app"
+    },
     "Not set": {
       "hu": "Nincs megadva",
       "scope": "app"
@@ -544,6 +612,13 @@
     "Not valid yet": {
       "hu": "Még nem érvényes",
       "scope": "app"
+    },
+    "Only OpenVPN configs can be used on the sign-in screen": {
+      "hu": "A bejelentkezési képernyőn csak OpenVPN-configok használhatók",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
     },
     "Optional. The other side needs the same preshared key.": {
       "hu": "Nem kötelező. A másik oldalon ugyanezt az előre megosztott kulcsot kell megadni.",
@@ -560,6 +635,13 @@
     "Peer": {
       "hu": "Peer (másik oldal)",
       "scope": "app"
+    },
+    "Pre-logon": {
+      "hu": "Bejelentkezés előtti",
+      "scope": "app",
+      "only": [
+        "windows"
+      ]
     },
     "Preshared key": {
       "hu": "Előre megosztott kulcs",
@@ -587,6 +669,10 @@
     },
     "Remove the client certificate?": {
       "hu": "Eltávolítod a klienstanúsítványt?",
+      "scope": "app"
+    },
+    "Removed from the managed folder — disappears after you disconnect": {
+      "hu": "Törölve a felügyelt mappából — a bontás után eltűnik",
       "scope": "app"
     },
     "Replace": {
@@ -625,8 +711,27 @@
       "hu": "Titkok megjelenítése",
       "scope": "app"
     },
+    "Started on the Windows sign-in screen. It cannot be edited here; you can disconnect it.": {
+      "hu": "A Windows bejelentkezési képernyőjén indult. Itt nem szerkeszthető, de bonthatod.",
+      "scope": "app",
+      "only": [
+        "windows"
+      ]
+    },
+    "Status": {
+      "hu": "Állapot",
+      "scope": "app"
+    },
     "Subject": {
       "hu": "Tulajdonos",
+      "scope": "app"
+    },
+    "Sync now": {
+      "hu": "Szinkronizálás most",
+      "scope": "app"
+    },
+    "Syncing…": {
+      "hu": "Szinkronizálás…",
       "scope": "app"
     },
     "The PEM text holds more than one client certificate: choose the certificate that belongs to the key.": {
@@ -676,6 +781,10 @@
       "hu": "A kulcsot jelszó védi: mentsd el lent, vagy a MacVPN csatlakozáskor kéri.",
       "scope": "app"
     },
+    "The managed folder changed this connection: reinstall its profile": {
+      "hu": "A felügyelt mappa megváltoztatta ezt a kapcsolatot: telepítsd újra a profilját",
+      "scope": "app"
+    },
     "The other side must be updated with the new preshared key.": {
       "hu": "A másik oldalon is be kell állítani az új előre megosztott kulcsot.",
       "scope": "app"
@@ -684,9 +793,79 @@
       "hu": "A másik oldalon is be kell állítani az új publikus kulcsot.",
       "scope": "app"
     },
+    "The pre-logon folder cannot be read": {
+      "hu": "A bejelentkezés előtti mappa nem olvasható",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
+    "The pre-logon folder has unsafe permissions": {
+      "hu": "A bejelentkezés előtti mappa jogosultságai nem biztonságosak",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
+    "WinVPN pre-logon VPN": {
+      "hu": "WinVPN bejelentkezés előtti VPN",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
+    "Press the arrow to disconnect it.": {
+      "hu": "A nyílra kattintva bonthatod.",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
+    "Connected. You can sign in to Windows now.": {
+      "hu": "Csatlakozva. Most már bejelentkezhetsz a Windowsba.",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
+    "The pre-logon connection was disconnected": {
+      "hu": "A bejelentkezés előtti kapcsolat bontva",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
+    "Loading the pre-logon connections…": {
+      "hu": "A bejelentkezés előtti kapcsolatok betöltése…",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
+    "The WinVPN Service is not available": {
+      "hu": "A WinVPN szolgáltatás nem érhető el",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
+    "The connection attempt timed out": {
+      "hu": "A csatlakozási kísérlet túllépte az időkorlátot",
+      "scope": "platform",
+      "only": [
+        "windows"
+      ]
+    },
     "This config does not sign in with a certificate (auth = pubkey): the imported certificate is not used.": {
       "hu": "Ez a konfiguráció nem tanúsítvánnyal jelentkezik be (auth = pubkey): az importált tanúsítványt nem használja.",
       "scope": "app"
+    },
+    "This pre-logon config is no longer available": {
+      "hu": "Ez a bejelentkezés előtti config már nem érhető el",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
     },
     "Used by the auth = pubkey rounds that name no certs of their own. Kept in the vault.": {
       "hu": "Azok az auth = pubkey körök használják, amelyek nem adnak meg saját certs-et. A széfben tárolódik.",
@@ -700,12 +879,23 @@
       "hu": "Érvényes eddig",
       "scope": "app"
     },
+    "Web sign-in is not available on the sign-in screen": {
+      "hu": "Webes bejelentkezés nem érhető el a bejelentkezési képernyőn",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
     "Windows signs in with a computer certificate: an administrator imports the client's .p12 file into Local Computer › Personal (open the file and choose the computer's store; Windows asks for the key's password there).": {
       "hu": "A Windows számítógép-tanúsítvánnyal jelentkezik be: egy rendszergazda importálja a kliens .p12 fájlját a Helyi számítógép › Személyes tárolóba (nyisd meg a fájlt, és válaszd a számítógép tárolóját; a kulcs jelszavát ott kéri a Windows).",
       "scope": "platform",
       "only": [
         "windows"
       ]
+    },
+    "Your folder": {
+      "hu": "Saját mappa",
+      "scope": "app"
     },
     "Your private keys and credentials are not included. The shared TLS key (%@) is: every user of the server has the same one, and the copy needs it to connect. Passwords and the PSK stored in the vault are not included.": {
       "hu": "A privát kulcsaid és a hitelesítő adataid nem kerülnek bele. A közös TLS-kulcs (%@) igen: a szerver minden felhasználójának ugyanez, és a másolatnak szüksége van rá a csatlakozáshoz. A széfben tárolt jelszavak és a PSK nem kerülnek bele.",
@@ -1903,6 +2093,17 @@
     "Choose the catalog file first.": {
       "hu": "Előbb válaszd ki a katalógusfájlt.",
       "scope": "core-rust"
+    },
+    "Mount the share first (open it in Files), then choose the file from the mounted folder.": {
+      "hu": "Előbb csatold a megosztást (nyisd meg a Fájlokban), aztán a csatolt mappából válaszd ki a fájlt.",
+      "scope": "platform",
+      "only": [
+        "linux"
+      ]
+    },
+    "This subscription points to a file on another kind of computer. Choose the catalog file on this computer.": {
+      "hu": "Ez a feliratkozás egy másfajta számítógépen lévő fájlra mutat. Válaszd ki a katalógusfájlt ezen a számítógépen.",
+      "scope": "app"
     },
     "Choose the file at the path the members’ Macs use, for example on the mounted share.": {
       "hu": "A fájlt azon az útvonalon válaszd ki, amelyet a tagok Macjei használnak, például a csatolt megosztáson.",
@@ -3306,6 +3507,18 @@
       "hu": "A(z) „%@” csapatkatalógus kezeli",
       "scope": "app"
     },
+    "Managed by your organisation": {
+      "hu": "A szervezeted kezeli",
+      "scope": "app"
+    },
+    "Managed configs could not be updated: %@": {
+      "hu": "A felügyelt konfigurációkat nem sikerült frissíteni: %@",
+      "scope": "app"
+    },
+    "Managed configs updated: %@": {
+      "hu": "Felügyelt konfigurációk frissítve: %@",
+      "scope": "app"
+    },
     "Master Password": {
       "hu": "Mesterjelszó",
       "scope": "app"
@@ -4447,6 +4660,10 @@
       "hu": "A forrás nem érhető el",
       "scope": "app"
     },
+    "Not usable on this computer": {
+      "hu": "Ezen a számítógépen nem használható",
+      "scope": "app"
+    },
     "Standalone mode: OpenVPN prints information or exits instead of connecting": {
       "hu": "Önálló mód: az OpenVPN kapcsolódás helyett információt ír ki vagy kilép",
       "scope": "core"
@@ -4989,6 +5206,10 @@
       "hu": "A(z) %@ legutóbbi verziója utódként bejelentett egy tartalék aláírókulcsot, a következő verzió nem jelentené be. A tagok így nem tudják követni az arra a kulcsra való váltást. Ha még át akarsz váltani rá, előbb importáld vagy hozd létre a tartalék kulcsot.",
       "scope": "app"
     },
+    "The managed folder could not be applied.": {
+      "hu": "A felügyelt mappát nem sikerült alkalmazni.",
+      "scope": "app"
+    },
     "The management bridge stopped (details in the log)": {
       "hu": "A management közvetítő leállt (részletek a naplóban)",
       "scope": "mvpn"
@@ -5170,6 +5391,13 @@
       "hu": "A szerver tanúsítványát semmi nem ellenőrzi. Bárki, aki közted és a szerver között van, kiadhatja magát a szervernek, és megszerezheti a bejelentkezési adataidat. Csak tesztelésre használd.",
       "scope": "app"
     },
+    "The sign-in screen's session cannot be read": {
+      "hu": "A bejelentkezési képernyő munkamenete nem olvasható",
+      "scope": "mvpn",
+      "only": [
+        "windows"
+      ]
+    },
     "The shared credential '%@' was not checked: %@": {
       "hu": "A(z) „%@” közös hitelesítő adat nincs ellenőrizve: %@",
       "scope": "app"
@@ -5248,6 +5476,10 @@
     },
     "The team catalog source is unavailable.": {
       "hu": "A csapatkatalógus forrása nem érhető el.",
+      "scope": "core-rust"
+    },
+    "The source is not usable on this computer. Choose the catalog file.": {
+      "hu": "A forrás ezen a számítógépen nem használható. Válaszd ki a katalógusfájlt.",
       "scope": "core-rust"
     },
     "The team catalog was made by a newer MacVPN.": {
@@ -5886,8 +6118,8 @@
       "hu": "Használat: mvpn-validate [--lang en|hu] <openvpn|wireguard|strongswan|sstp> <fájl> [--accept-risky nevek] | --swan-names <fájl> | --sstp-params <fájl> | --sstp-ca <fájl>",
       "scope": "core"
     },
-    "Usage: up|down <openvpn|wireguard> <id> [--debug] [--accept-risky a,b] [--lang en|hu] | respond openvpn <id> | status | version | engine | auth-state <id> | log <id> <offset> | clear-log <id> | liveness <id> | traffic <id>": {
-      "hu": "Használat: up|down <openvpn|wireguard> <azonosító> [--debug] [--accept-risky a,b] [--lang en|hu] | respond openvpn <azonosító> | status | version | engine | auth-state <azonosító> | log <azonosító> <eltolás> | clear-log <azonosító> | liveness <azonosító>",
+    "Usage: up|down <openvpn|wireguard> <id> [--debug] [--accept-risky a,b] [--lang en|hu] | respond openvpn <id> | status | version | engine | auth-state <id> | log <id> <offset> | clear-log <id> | liveness <id> | traffic <id> | prelogon-list | prelogon-up <file-id> | prelogon-status | prelogon-respond | prelogon-down": {
+      "hu": "Használat: up|down <openvpn|wireguard> <azonosító> [--debug] [--accept-risky a,b] [--lang en|hu] | respond openvpn <azonosító> | status | version | engine | auth-state <azonosító> | log <azonosító> <eltolás> | clear-log <azonosító> | liveness <azonosító> | traffic <azonosító> | prelogon-list | prelogon-up <fájlazonosító> | prelogon-status | prelogon-respond | prelogon-down",
       "scope": "mvpn",
       "only": [
         "windows"
@@ -8055,6 +8287,34 @@
       "only": [
         "macos"
       ]
+    },
+    "The file is larger than 1 MB": {
+      "hu": "A fájl nagyobb 1 MB-nál",
+      "scope": "core"
+    },
+    "The file is not UTF-8 text": {
+      "hu": "A fájl nem UTF-8 szöveg",
+      "scope": "core"
+    },
+    "Another file has the same name": {
+      "hu": "Egy másik fájlnak is ez a neve",
+      "scope": "core"
+    },
+    "Ignored: users other than administrators can change it": {
+      "hu": "Kihagyva: nem csak rendszergazda módosíthatja",
+      "scope": "core"
+    },
+    "The referenced file can be changed by users other than administrators: %@": {
+      "hu": "A hivatkozott fájlt nem csak rendszergazda módosíthatja: %@",
+      "scope": "core"
+    },
+    "The file cannot be read": {
+      "hu": "A fájl nem olvasható",
+      "scope": "core"
+    },
+    "The folder cannot be read": {
+      "hu": "A mappa nem olvasható",
+      "scope": "core"
     }
   },
   "version": 1

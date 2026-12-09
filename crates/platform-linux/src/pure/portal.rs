@@ -1,5 +1,6 @@
 //! The desktop portal's values: `org.freedesktop.appearance` `color-scheme` (0 no preference, 1 dark, 2 light) and
-//! the FileChooser's `uris` (only `file:///…`, percent-decoded; anything else is dropped).
+//! the FileChooser's `uris` (only `file:///…`, percent-decoded; anything else is dropped, and a choice of only
+//! remote locations such as `smb://…` is recognized so the app can say to mount the share first).
 //!
 //! `pure` compiles on every OS (the CI windows job's clippy and ARM64 check build the whole workspace): a decoded
 //! path's bytes become an `OsString` as they are on Unix; elsewhere (Windows) only a UTF-8 path is kept.
@@ -44,6 +45,24 @@ pub fn paths_from_uris(uris: &[String]) -> Vec<PathBuf> {
         .filter_map(percent_decode)
         .filter_map(path_from_bytes)
         .collect()
+}
+
+/// The user chose only remote locations (`smb://…`, `sftp://…`, `file://<another host>/…`: a share GNOME Files
+/// opened without a local mount point the app can read) and no local file: the app says to mount the share first.
+/// `false` when nothing was chosen.
+pub fn only_remote_uris(uris: &[String]) -> bool {
+    paths_from_uris(uris).is_empty() && uris.iter().any(|u| is_remote_uri(u))
+}
+
+/// Another scheme, or a `file:` URI whose host is neither empty nor `localhost`.
+fn is_remote_uri(uri: &str) -> bool {
+    match uri.strip_prefix("file://") {
+        Some(rest) => {
+            let host = rest.split('/').next().unwrap_or_default();
+            !host.is_empty() && !host.eq_ignore_ascii_case("localhost")
+        }
+        None => uri.contains("://") && !uri.starts_with("file:"),
+    }
 }
 
 #[cfg(unix)]

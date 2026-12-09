@@ -204,6 +204,24 @@ fn a_dns_apply_body_round_trips_and_is_strict() {
 
 #[test]
 fn the_dns_requests_came_with_service_version_2() {
-    assert_eq!((proto::SERVICE_VERSION, proto::DNS_SERVICE_VERSION), (2, 2));
+    assert_eq!(proto::DNS_SERVICE_VERSION, 2);
     assert_eq!([proto::DNS_CHECK, proto::DNS_APPLY, proto::DNS_RELEASE], ["dns-check", "dns-apply", "dns-release"]);
+}
+
+#[test]
+fn the_prelogon_requests_came_with_service_version_3() {
+    assert_eq!((proto::SERVICE_VERSION, proto::PRELOGON_SERVICE_VERSION), (3, 3));
+    assert_eq!(
+        [
+            proto::PRELOGON_LIST,
+            proto::PRELOGON_UP,
+            proto::PRELOGON_STATUS,
+            proto::PRELOGON_RESPOND,
+            proto::PRELOGON_DOWN
+        ],
+        ["prelogon-list", "prelogon-up", "prelogon-status", "prelogon-respond", "prelogon-down"]
+    );
+    for name in proto::PRELOGON_REQUESTS {
+        assert!(proto::is_valid_arg(name), "{name}");
+    }
 }

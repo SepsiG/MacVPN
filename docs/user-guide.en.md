@@ -85,6 +85,7 @@ For short step-by-step instructions, see the [How-to guide](how-to.en.md). This 
 14. [Backup and restore](#14-backup-and-restore)
 15. [Vault FAQ](#15-vault-faq)
 16. [Team catalogs](#16-team-catalogs) ([for users](#161-subscribing-to-a-catalog), [for administrators](#167-for-administrators-the-admin-key), [security model](#1611-security-model))
+17. [Managed configs (for administrators)](#17-managed-configs-for-administrators) ([Setting up the folder](#173-setting-up-the-folder), [Jamf Pro and Munki](#174-jamf-pro-and-munki))
 
 ---
 
@@ -1181,6 +1182,8 @@ A subscription string that a mail program broke across lines is refused: copy it
 - **HTTPS:** `https://` only, checked against the macOS trust store. Redirects are followed only to `https://` addresses, at most 5. The access token is sent only to the subscription URL's own host and port, never to another host after a redirect. **Proxies are not supported:** MacVPN fetches with the system `curl` in a cleared environment, so `https_proxy`, `all_proxy` and the macOS proxy settings are not used, and the catalog host must be reachable directly.
 - **File:** a path on a mounted network share (SMB, NFS) or in a synced folder. The file itself must not be a symbolic link and must be a regular file of at most 8 MB. A share that is not mounted, or a cloud file that cannot be downloaded right now, counts as **unavailable**, not as an error (see [16.6](#166-troubleshooting-for-users)).
 
+**A file source is a path on this Mac.** A backup restored from a Windows PC, or a subscription string made there, carries a Windows path (`Z:\…`, `\\server\share\…`). The restore still succeeds; the subscription shows **Not usable on this computer** and **The source is not usable on this computer. Choose the catalog file.**, and nothing is downloaded for it. Click **Choose File…** next to the message and choose the catalog file on this Mac. A pasted subscription string with such a path says **This subscription points to a file on another kind of computer. Choose the catalog file on this computer.**: click **Choose File…** in the same dialog; the team key and the fingerprint stay. A Linux path (for example `/mnt/team/…`) is also a valid path on a Mac, so a backup from Linux keeps it, and the subscription shows **Source unavailable** until you change it with **Edit source…**.
+
 ### 16.2 Catalog connections
 
 - Each catalog has its own top-level folder named after the catalog, with a **Team** badge, in the menu and in the Connections window. The publisher's folders and colours are inside it.
@@ -1312,3 +1315,100 @@ The file is written readable by others (`644`), because it is meant to be served
 - **Checks like an import.** Every config in a catalog goes through the same validators as an import, and risky settings need each member's own tick. A catalog cannot carry a user's password, and nothing changes in the root layer.
 - **Your secrets.** The team key and the access token are kept in the vault, and in a full backup (sealed with its password, see [14](#14-backup-and-restore)); they are never logged. The subscription string is never stored or shown: **Copy Subscription String…** puts it on the clipboard, marked so that clipboard managers skip it and Universal Clipboard does not send it to your other devices, and clears it after 60 seconds, at **Lock Now** and at quit (unless you copied something else meanwhile). The team key's **Copy** works the same way. The access token goes to `curl` on its standard input, never on its command line, and never to another host. Your own user names and passwords never leave your vault.
 - **Paired apps.** Removing a catalog connection or unsubscribing removes it from every paired app's allowed connections, so subscribing again later never gives an app access silently.
+
+## 17. Managed configs (for administrators)
+
+With **managed configs** an administrator delivers VPN configs to Macs with the tools they already use (Jamf Pro, Munki, a script, any MDM that can install a package). The administrator copies `.ovpn`, `.conf` or `.sstp` files into a folder only administrators can write. MacVPN imports them by itself into a read-only **Managed** folder of connections, keeps them in step with the files and removes them when the files go away. There is no signature and no key: the trust comes from who can write the folder (see [17.2](#172-who-can-write-the-folder-the-trust-rule)).
+
+### 17.1 The folder
+
+The folder is `/Library/Application Support/MacVPN/Managed/`. MacVPN does not create it: an administrator does (see [17.3](#173-setting-up-the-folder)).
+
+- **Files directly in the folder** are for every user of the Mac.
+- **Files in `Managed/<user>/`** are only for that user. `<user>` is the account's short name (the name of the home folder); upper and lower case do not matter. This is where a config with a personal client certificate goes. Each user's MacVPN reads the common files and its own sub-folder only; the other users' sub-folders are ignored.
+- Only files ending in `.ovpn`, `.conf` or `.sstp` (any case) are read; MacVPN then detects the type (OpenVPN, WireGuard, strongSwan, SSTP) as on an import. Other files (`ca.crt`, keys, notes) are never read by themselves, hidden files (a name starting with `.`), symbolic links and deeper sub-folders are ignored.
+- Files a config references (`ca ca.crt`, `cert`, `key`, …) are read from **the same folder** as the config and built into it, as on an import. They must pass the same trust rule.
+- A file may be at most **1 MB** and must be UTF-8 text.
+- Each file becomes one connection, named after the file without its extension (`Office.ovpn` → “Office”). Two files with the same name in one list get “Office (2)”. A common file and a user's file are two separate connections.
+
+### 17.2 Who can write the folder: the trust rule
+
+MacVPN reads a folder or a file only if a user who is not an administrator cannot have written it. **Every part of the path**, from `/` down to the file, must be **owned by root**, must **not be group- or world-writable** and must **not be a symbolic link**. An ACL entry that **allows** any kind of write (write, append, delete, change permissions or owner, write attributes) is refused too; read-only allow entries and deny entries are fine. Files referenced from a config are checked the same way.
+
+A folder that fails the rule is **ignored as a whole**: nothing in it is imported, and the connections it brought in before **stay as they are**, so a mistaken permission change does not cut users off. The **Managed configs** card then shows **Status: Ignored: unsafe permissions**, and the problem list names the folder: **Managed: Ignored: users other than administrators can change it**. A user's own sub-folder that fails the rule is reported the same way; the common files still sync, and that user's existing managed connections stay. A single file that fails it is skipped and listed, and its connection stays.
+
+Users must still be able to **read** the files: MacVPN runs as the user. Make the common files readable by everyone and each user's sub-folder readable only by that user, because a personal config carries the user's private key.
+
+### 17.3 Setting up the folder
+
+In Terminal, as an administrator:
+
+```sh
+M="/Library/Application Support/MacVPN/Managed"
+sudo mkdir -p "$M"
+sudo chown root:wheel "/Library/Application Support/MacVPN" "$M"
+sudo chmod 755 "/Library/Application Support/MacVPN" "$M"
+
+# A config for every user
+sudo cp Office.ovpn "$M/"
+sudo chown root:wheel "$M/Office.ovpn"
+sudo chmod 644 "$M/Office.ovpn"
+
+# A config for one user only
+sudo mkdir -p "$M/<user>"
+sudo chown root:wheel "$M/<user>"
+sudo chmod 750 "$M/<user>"
+sudo chmod -N "$M/<user>"
+sudo chmod +a "<user> allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit" "$M/<user>"
+sudo cp Company.ovpn "$M/<user>/"
+sudo chown root:wheel "$M/<user>/Company.ovpn"
+sudo chmod 640 "$M/<user>/Company.ovpn"
+```
+
+**Why an ACL and not `chown root:<user>`:** on a Mac, a user has no group of their own (every user is in the shared `staff` group), so `chown root:<user>` fails and `root:staff` would let every user read the folder. The ACL entry gives only `<user>` read access; it allows no write, so the trust rule accepts it. Files copied into the folder later inherit the entry: `ls -le "$M/<user>"` shows `inherited allow read` for each file. A file **moved** in with `mv` keeps its old permissions instead: give it the entry by hand (`sudo chmod +a "<user> allow read,readattr,readextattr,readsecurity" "$M/<user>/Company.ovpn"`).
+
+To withdraw a config, delete its file. To withdraw everything, delete the folder.
+
+### 17.4 Jamf Pro and Munki
+
+Both deliver the same result as the commands above:
+
+- **Common configs:** a package (made with Jamf Composer, `pkgbuild` or munkipkg) whose payload installs the files into `/Library/Application Support/MacVPN/Managed/`, owner `root`, group `wheel`, mode `644`, with the folders owned by `root:wheel`, mode `755`.
+- **A user's config:** a package per user, scoped to that user's Mac, with the file in `Managed/<user>/` (`root:wheel`, `640`), and a postinstall script (or, in Jamf Pro, a policy script; `$3` is the user who is logged in) that sets the folder up:
+
+```sh
+#!/bin/sh
+user="$3"   # Jamf Pro; in a Munki postinstall_script, set the short name yourself
+M="/Library/Application Support/MacVPN/Managed"
+mkdir -p "$M/$user"
+chown root:wheel "/Library/Application Support/MacVPN" "$M" "$M/$user"
+chmod 755 "/Library/Application Support/MacVPN" "$M"
+chmod 750 "$M/$user"
+chmod -N "$M/$user"
+chmod +a "$user allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit" "$M/$user"
+for f in "$M/$user"/*; do [ -f "$f" ] && chmod -N "$f" && chmod 640 "$f" && chmod +a "$user allow read,readattr,readextattr,readsecurity" "$f"; done
+```
+
+`chmod -N` clears the ACL first, so the script can run again without adding the entry twice. Removing the package's files (Munki's uninstall, or a Jamf policy that deletes them) removes the connections.
+
+### 17.5 What users see
+
+- In the Connections window and the menu, the managed connections are in a top-level folder **Managed**, each with a **Managed** badge (tooltip: **Managed by your organisation**).
+- They are **read-only**, like team catalog connections ([16.2](#162-catalog-connections)): the name, the config and the folder cannot be changed, and the editor says **Managed by your organisation**. Users can connect, pin and order them, give them their own colour, and use **Duplicate as personal connection…** for an editable copy that later changes do not touch. Risky settings ([7.7](#77-directive-not-allowed--forbidden-directive)) are ticked by each user in the editor, and asked again when the config changes.
+- **Passwords are asked at the first connect.** A managed config never carries a user's secrets: an `auth-user-pass <file>` or `askpass <file>` line loses its file name, and the file is not read. MacVPN asks for the user name and password (and the private key's password) at the first connect, and **Save in vault** keeps them in the user's own vault. They are kept when the file changes.
+- **The Managed configs card:** Connections window → **Team catalogs** → **Managed configs**. It shows **Folder**, **Your folder**, **Status** (**In use**, **Ignored: unsafe permissions**, **Cannot be read** or **Not present**), **Last sync**, **Connections**, and below them the files that were left out, one **file: reason** line each. **Sync now** reads the folder at once. Without a folder and without managed connections the card is a single line: **No managed folder on this computer**.
+
+### 17.6 Changes, removals and problems
+
+**When MacVPN reads the folder:** at launch, when the folder or the user's sub-folder changes (file system events; changes within 2 seconds count as one, so copying several files is one sync), when the Mac wakes from sleep, after a backup restore, when the language changes, and on **Sync now**. There is no polling. While the vault is locked nothing is applied: the sync runs again right after the unlock. A folder created while MacVPN runs is picked up at the next wake from sleep, vault unlock, **Sync now** or launch, and watched from then on.
+
+- **A new file** adds a connection.
+- **A changed file** updates its connection. A connection that is up keeps running with the settings it was started with; the new config is used from the next connect. The connection keeps its pin, order and saved password, because it is identified by the file's name and place. **Renaming** a file is a removal and an addition: the new connection starts without them.
+- **A removed file** removes its connection. A connection that is up stays up, shows **Removed from the managed folder — disappears after you disconnect**, and is deleted after the user disconnects.
+- **An empty or deleted folder** removes every managed connection (each one that is up after it disconnects) and the **Managed** folder.
+- **Replace or update the files one by one; never delete the folder and create it again.** If the folder is missing, even for a moment, every managed connection is removed, together with its saved password.
+- **A broken file** (a forbidden directive, a referenced file that is missing or fails the trust rule, an unknown type, larger than 1 MB, not UTF-8, unreadable) is listed in the card's problem list, for example **Office.ovpn: The file is larger than 1 MB**. The other files still sync, and the broken file's connection, if it had one, stays as it was.
+- **`management` lines** (for example from OpenVPN GUI profiles) are commented out on import, as on a manual import: MacVPN runs OpenVPN with its own management interface.
+- **A folder that cannot be read** (**Status: Cannot be read**) changes nothing until it can be read again.
+
+The managed connections are part of a backup like a team catalog subscription. After a restore, MacVPN syncs at once, so they match the folder of the Mac they were restored on.

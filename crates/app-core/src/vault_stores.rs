@@ -402,7 +402,7 @@ fn team_slot(v: &Vault, item: &str, credential: Uuid) -> Result<Option<TeamSlot>
     }
     let source = v.subscription(owner.catalog_id)?.map(|r| match &r.source {
         CatalogSource::Https(url) => url.origin().0,
-        CatalogSource::File(_) => r.pinned.to_text().chars().take(9).collect(),
+        CatalogSource::File(_) | CatalogSource::ForeignFile(_) => r.pinned.to_text().chars().take(9).collect(),
     });
     let server = match macvpn_core::models::parse_uuid(item) {
         Some(id) => v

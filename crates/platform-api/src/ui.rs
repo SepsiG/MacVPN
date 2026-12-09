@@ -63,6 +63,11 @@ pub trait FilePanels: Send + Sync {
         message: Option<&str>,
         done: Box<dyn FnOnce(Option<PathBuf>)>,
     );
+    /// Why the last open panel handed over nothing although the user chose something, said once (Linux: a share
+    /// GNOME Files opened as `smb://…` without a mount). `None` by default: an empty result is a cancel.
+    fn take_refusal(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The system's notifications.

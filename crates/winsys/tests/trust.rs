@@ -175,6 +175,38 @@ fn a_junction_in_the_path_is_not_admin_only() {
     assert!(!acl_check::is_admin_only(&link).unwrap());
 }
 
+/// The managed folder's check, run on a folder of this (non-admin) user in ProgramData: trusted only when the user is added to the
+/// trusted SIDs, and refused again once `BUILTIN\Users` may change it.
+#[test]
+fn a_folder_is_admin_only_below_itself_only_for_the_trusted() {
+    use macvpn_winsys::file::Protection;
+    use macvpn_winsys::sid::Sid;
+    // In ProgramData, where the real folder lives: the profile folders above the temp folder may grant another
+    // account full control (a test machine's maintainer), which the ancestor rule rightly refuses.
+    struct Remove(PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = macvpn_winsys::known::program_data()
+        .unwrap()
+        .join(format!("winsys-trust-managed-{}-{nanos}", std::process::id()));
+    let _remove = Remove(root.clone());
+    file::create_dir(&root, Some(Protection::Shared)).unwrap();
+    let me = [Sid::current_user().unwrap()];
+    assert!(!acl_check::is_admin_only_below(&root, &root).unwrap(), "owned by a standard user");
+    assert!(acl_check::is_admin_only_below_trusting(&root, &root, &me).unwrap());
+    let status = std::process::Command::new(r"C:\Windows\System32\icacls.exe")
+        .arg(&root)
+        .args(["/grant", "*S-1-5-32-545:(M)", "/q"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!acl_check::is_admin_only_below_trusting(&root, &root, &me).unwrap(), "Users may modify it");
+}
+
 #[test]
 fn dlls_load_only_by_absolute_path() {
     dll::harden_process_search();
@@ -240,4 +272,17 @@ fn a_certificate_is_added_with_a_usage_property_and_removed() {
     assert!(cert_store::presence(Location::LocalMachine, "WinVPN-no-such-store", &TEST_CA_SHA1).is_err());
     // A machine store is readable by everyone: Microsoft's root there has no usage property set by WinVPN.
     assert!(matches!(cert_store::presence(Location::LocalMachine, "Root", &TEST_CA_SHA1).unwrap(), Presence::Absent));
+}
+
+#[test]
+fn a_private_folder_is_not_readable_by_others_and_an_inheriting_one_is() {
+    let base = std::env::temp_dir().join(format!("winvpn-read-{}", uuid::Uuid::new_v4()));
+    macvpn_winsys::file::create_dir(&base, Some(macvpn_winsys::file::Protection::Private)).unwrap();
+    let me = macvpn_winsys::sid::Sid::current_user().unwrap();
+    assert!(!macvpn_winsys::acl_check::readable_by_others(&base, std::slice::from_ref(&me)).unwrap());
+    let open = base.join("open");
+    // `Shared`: the owner and SYSTEM full access, `BUILTIN\Users` read.
+    macvpn_winsys::file::create_dir(&open, Some(macvpn_winsys::file::Protection::Shared)).unwrap();
+    assert!(macvpn_winsys::acl_check::readable_by_others(&open, &[me]).unwrap());
+    std::fs::remove_dir_all(&base).unwrap();
 }

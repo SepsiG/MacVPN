@@ -1464,6 +1464,52 @@ mod catalogs {
         assert_eq!(backup::open(&bytes, PASSWORD), Err(BackupError::Invalid(InvalidBackup::CatalogSource)));
     }
 
+    /// A backup made on another kind of computer: its file source is a path of that computer (a Windows share on a
+    /// Mac, a Mac volume on Windows). The restore succeeds and keeps the path as written; the app asks for the file.
+    #[test]
+    fn a_file_source_of_another_kind_of_computer_restores_as_written() {
+        const FOREIGN: &str =
+            if cfg!(windows) { "/Volumes/Team/acme.macvpncatalog" } else { r"\\fileserver\Share\acme.macvpncatalog" };
+        let mut p = crafted_catalog();
+        p.subscriptions[0].record.source = CatalogSource::ForeignFile(FOREIGN.into());
+        let opened = backup::open(&sealed(&p), PASSWORD).unwrap();
+        assert_eq!(opened, p);
+        let tmp = TempDir::new();
+        let mut vault = new_vault(&tmp, "v");
+        backup::merge(&mut vault, &opened, ConflictMode::Overwrite).unwrap();
+        let source = vault.subscription(cat()).unwrap().unwrap().source;
+        assert_eq!(source, CatalogSource::ForeignFile(FOREIGN.into()));
+        assert!(!source.is_usable_here());
+    }
+
+    /// Overwriting from a backup of another kind of computer keeps a source that works here (and its token): the
+    /// backup's file path could only be read on the computer that made it.
+    #[test]
+    fn overwrite_keeps_a_usable_source_over_a_file_of_another_kind_of_computer() {
+        const FOREIGN: &str =
+            if cfg!(windows) { "/Volumes/Team/acme.macvpncatalog" } else { r"\\fileserver\Share\acme.macvpncatalog" };
+        let tmp = TempDir::new();
+        let mut vault = new_vault(&tmp, "v");
+        vault.add_subscription(&record(Some(1)), &team_key(), Some(TOKEN)).unwrap();
+        let mut p = crafted_catalog();
+        p.subscriptions[0].record.source = CatalogSource::ForeignFile(FOREIGN.into());
+        p.subscriptions[0].record.name = "Acme VPN 2".into();
+        p.subscriptions[0].bearer = None;
+        backup::merge(&mut vault, &p, ConflictMode::Overwrite).unwrap();
+        let r = vault.subscription(cat()).unwrap().unwrap();
+        assert_eq!(r.source, record(None).source, "the working source stays");
+        assert_eq!(r.name, "Acme VPN 2", "the rest is overwritten");
+        assert!(r.has_bearer, "the token of the working source stays");
+        assert_eq!(vault.subscription_secrets(cat()).unwrap().1.as_deref().map(String::as_str), Some(TOKEN));
+
+        // A usable source in the backup still overwrites.
+        let mut p = crafted_catalog();
+        let other = CatalogSource::Https(HttpsUrl::parse("https://other.example.com/acme.macvpncatalog").unwrap());
+        p.subscriptions[0].record.source = other.clone();
+        backup::merge(&mut vault, &p, ConflictMode::Overwrite).unwrap();
+        assert_eq!(vault.subscription(cat()).unwrap().unwrap().source, other);
+    }
+
     #[test]
     fn merge_never_lowers_an_applied_or_published_version() {
         for (vault_version, backup_version) in [(5u64, 3u64), (3, 5)] {
@@ -1717,6 +1763,27 @@ mod catalogs {
         // The plan is now empty of catalog losses: nothing more goes on a second replace.
         let plan = backup::plan_restore(&vault, &p).unwrap();
         assert!(plan.lost_subscriptions.is_empty() && plan.lost_admin_keys.is_empty());
+    }
+
+    /// The managed folder's subscription is not a loss of "Replace everything": the next sync brings it back.
+    #[test]
+    fn the_managed_folder_subscription_is_not_listed_as_lost() {
+        use macvpn_core::managed::{MANAGED_CATALOG_ID, MANAGED_ROOT_NAME};
+        let tmp = TempDir::new();
+        let mut vault = catalog_vault(&tmp, "a");
+        let managed = SubscriptionRecord {
+            catalog_id: MANAGED_CATALOG_ID,
+            name: MANAGED_ROOT_NAME.into(),
+            source: CatalogSource::File(std::env::temp_dir()),
+            pinned: macvpn_core::catalog::keys::Fingerprint::from_bytes(&[0; 16]).unwrap(),
+            publisher_key: None,
+            successor_key: None,
+            has_bearer: false,
+            ..record(Some(1))
+        };
+        vault.add_subscription(&managed, &TeamKey::from_bytes(&[0; 32]).unwrap(), None).unwrap();
+        let p = BackupPayload::empty(now(), "2.1.16", prefs());
+        assert_eq!(backup::plan_restore(&vault, &p).unwrap().lost_subscriptions, ["Acme VPN"]);
     }
 
     /// A backup with its own admin keys and publications wins for that role and that catalog (a publication's

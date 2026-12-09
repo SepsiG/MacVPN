@@ -3,7 +3,7 @@
 
 use crate::connections::ManageView;
 use crate::credential_prompt::CredentialPromptView;
-use crate::manager::{ConnectionItem, FolderSnapshot, ManagerSnapshot};
+use crate::manager::{ConnectionItem, FolderSnapshot, ManagerSnapshot, PrelogonEntry};
 use crate::pairing::PairingView;
 use crate::prompt::PromptView;
 use crate::quit::QuitQuestion;
@@ -187,6 +187,10 @@ pub struct RowView {
     /// [`ViewModel::set_dns_notes`]). Absent from the JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dns_note: Option<String>,
+    /// WinVPN's pre-logon connection row (read-only: no edit, no ranking, no folders). Absent from the JSON when
+    /// `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prelogon: bool,
 }
 
 /// One row of the folder tree (spec 3), in display order: per folder its subfolders, then its items (pinned first,
@@ -305,6 +309,10 @@ pub struct ViewModel {
     /// `en` or `hu` (the core's language rule).
     pub language: &'static str,
     pub rows: Vec<RowView>,
+    /// WinVPN's pre-logon connection, shown first and apart from `rows` and `tree`. Absent from the JSON when
+    /// `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prelogon: Option<RowView>,
     /// The folder tree over `rows` (spec 3): every folder and item in display order.
     pub tree: Vec<TreeRowView>,
     /// Folders can be edited (a folder store is configured); otherwise every item is at the root.
@@ -535,6 +543,35 @@ impl ControlView {
     }
 }
 
+/// WinVPN's pre-logon connection as a read-only row: always OpenVPN, never pinned or placed in a folder; its
+/// switch only takes it down.
+fn prelogon_row(p: &PrelogonEntry) -> RowView {
+    RowView {
+        id: uuid_string(&p.id),
+        name: p.name.clone(),
+        type_label: l10n::tr("Pre-logon", &[]),
+        server: None,
+        managed: false,
+        kind: Some(VPNKind::Openvpn.raw_value()),
+        stored_secrets: false,
+        pinned: false,
+        available: true,
+        unavailable_reason: None,
+        setup_link: false,
+        auto_reconnect: None,
+        state: RowState::from(&p.state),
+        switch_on: p.state.is_active(),
+        switch_enabled: p.state != ConnectionState::Disconnecting,
+        held_by: Vec::new(),
+        catalog: None,
+        published: Vec::new(),
+        admin_action: None,
+        certificate_warning: None,
+        dns_note: None,
+        prelogon: true,
+    }
+}
+
 impl ViewModel {
     /// `available`: whether the tools of a managed connection's type are installed (system VPNs always are).
     pub fn build(
@@ -586,6 +623,7 @@ impl ViewModel {
                     admin_action: None,
                     certificate_warning: None,
                     dns_note: None,
+                    prelogon: false,
                 }
             })
             .collect();
@@ -597,6 +635,7 @@ impl ViewModel {
         ViewModel {
             language,
             rows,
+            prelogon: snapshot.prelogon.as_ref().map(prelogon_row),
             tree: TreeRowView::build(&snapshot.folders, &states),
             folders_enabled: snapshot.folders.enabled,
             folders_note: None,
@@ -854,7 +893,8 @@ impl ViewModel {
     /// every connection name), the paired apps and the Connections window's selection are removed; only the
     /// number of active connections stays (`vault.active_count`).
     pub fn apply_vault(&mut self, mut vault: VaultView) {
-        vault.active_count = self.rows.iter().filter(|r| r.switch_on).count();
+        // With WinVPN's pre-logon row, as the tray counts it.
+        vault.active_count = self.rows.iter().chain(&self.prelogon).filter(|r| r.switch_on).count();
         if vault.state == "legacyReadOnly" {
             // The 1.1 data has no folders, and none may be written before the migration (it would block it).
             self.folders_enabled = false;

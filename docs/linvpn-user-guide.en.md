@@ -13,13 +13,14 @@ Everything this guide does not mention works as in MacVPN: the vault, folders an
 1. [Installation](#1-installation) ([Requirements](#11-requirements), [Installing the package](#12-installing-the-package), [NetworkManager and its VPN plugins](#13-networkmanager-and-its-vpn-plugins), [Where LinVPN keeps your data](#14-where-linvpn-keeps-your-data))
 2. [The tray icon, the panel and System Status](#2-the-tray-icon-the-panel-and-system-status) ([Launch at login](#21-launch-at-login), [Appearance](#22-appearance), [Notifications](#23-notifications), [Missing VPN plugins](#24-missing-vpn-plugins))
 3. [Adding connections by type](#3-adding-connections-by-type) ([OpenVPN](#31-openvpn), [WireGuard](#32-wireguard), [IKEv2](#33-ikev2-strongswan), [L2TP/IPsec and Cisco IPsec](#34-l2tpipsec-and-cisco-ipsec), [System VPNs](#35-system-vpns-your-own-networkmanager-vpns), [SSTP](#36-sstp), ["Not supported on Linux"](#37-not-supported-on-linux))
-4. [Import and export](#4-import-and-export) ([Opening files from Files](#41-opening-files-from-files))
+4. [Import and export](#4-import-and-export) ([Opening files from Files](#41-opening-files-from-files), [Team catalogs](#42-team-catalogs))
 5. [Connecting](#5-connecting) ([MFA](#51-multi-factor-authentication-mfa), [Credentials](#52-credentials-asked-when-connecting), [Paired apps](#53-paired-apps-control-api), [Reconnect automatically](#54-reconnect-automatically), [DNS](#55-dns-while-connected), [Quitting and signing out](#56-quitting-signing-out-and-sleep))
 6. [Debug mode and the log](#6-debug-mode-and-the-log)
 7. [Troubleshooting](#7-troubleshooting)
 8. [Updates](#8-updates)
 9. [Removing LinVPN](#9-removing-linvpn)
 10. [Security notes](#10-security-notes)
+11. [Managed configs (for administrators)](#11-managed-configs-for-administrators) ([Ansible](#113-ansible))
 
 ---
 
@@ -256,6 +257,15 @@ Double-click a `.ovpn` or `.sstp` file in Files (or another file manager): LinVP
 - **`.conf` files are not taken over:** on Linux they are plain text files, and claiming them would offer LinVPN for every text file. Import WireGuard and strongSwan `.conf` files from the Connections window. Backups (`.macvpnbackup`) are restored with **Restore from Backup…**.
 - **Downloaded files are asked about first.** Browsers mark the files they download (the `user.xdg.origin.url` attribute). LinVPN imports such a file only after you confirm **Import the downloaded file?**; it reads the mark and never removes it.
 
+### 4.2 Team catalogs
+
+Team catalogs work as in MacVPN (see [the MacVPN guide](user-guide.en.md#16-team-catalogs)). What is different on Linux:
+
+- **HTTPS sources** are fetched with the system's `/usr/bin/curl` (the package depends on `curl`) and checked against the system's CA store (`/etc/ssl/certs`). If the catalog server's certificate comes from your company's own CA, an administrator adds that CA to the system store (for example: copy it as a `.crt` file into `/usr/local/share/ca-certificates/` and run `sudo update-ca-certificates`). Proxies are not supported, as in MacVPN.
+- **A file source must be in a mounted folder.** LinVPN reads the catalog file through its path. A share you open in Files (GNOME Files) is mounted under `/run/user/<your user id>/gvfs/…`: that path differs from user to user and exists only while you are signed in and the share is open, so it is a poor source for a team. Prefer a system mount with the same path on every computer, for example `/mnt/team` through `/etc/fstab` or autofs (an administrator sets it up), or an HTTPS source.
+- **A share that is not mounted.** If the file chooser hands over a share's location instead of a file (a share Files shows but has not mounted for apps), LinVPN says **Mount the share first (open it in Files), then choose the file from the mounted folder.**
+- A file source is a path on this computer. After restoring a backup made on a Windows PC, the subscription shows **Not usable on this computer**: click **Choose File…** and choose the file again (see [the MacVPN guide](user-guide.en.md#161-subscribing-to-a-catalog)). A Mac path (for example `/Volumes/Team/…`) is a valid path on Linux too, so a backup from a Mac keeps it and the subscription shows **Source unavailable**: change it with **Edit source…**.
+
 ---
 
 ## 5. Connecting
@@ -400,3 +410,68 @@ This removes the app, LinVPN's OpenVPN service, `linvpn-logd` and `linvpn-xfrmd`
 - **The control API** listens only on a socket in your private run folder; only programs of your user account can reach it, and only after you pair them.
 - **Notifications and window titles** never show a password, a key or a token.
 - More in the [MacVPN guide's security notes](user-guide.en.md#10-security-notes), which apply to LinVPN except what they say about the macOS root layer.
+
+## 11. Managed configs (for administrators)
+
+With **managed configs** an administrator delivers VPN configs to computers with the tools they already use (Ansible, Puppet, Salt, a package, a script). The administrator copies `.ovpn`, `.conf` or `.sstp` files into a folder only root can write. LinVPN imports them by itself into a read-only **Managed** folder of connections, keeps them in step with the files and removes them when the files go away. It works as in MacVPN (see [the MacVPN guide](user-guide.en.md#17-managed-configs-for-administrators)); this section has the Linux details. There is no signature and no key: the trust comes from who can write the folder.
+
+### 11.1 The folder
+
+The folder is `/etc/linvpn/managed/`. The package creates it empty, owned by `root:root`, mode `0755`; removing the package removes it only when it is empty.
+
+- **Files directly in the folder** are for every user of the computer.
+- **Files in `/etc/linvpn/managed/<user>/`** are only for that user. `<user>` is the login name, **exactly** (upper and lower case count). This is where a config with a personal client certificate goes. Each user's LinVPN reads the common files and its own sub-folder only; the other users' sub-folders are ignored.
+- Only files ending in `.ovpn`, `.conf` or `.sstp` (any case) are read; LinVPN then detects the type (OpenVPN, WireGuard, strongSwan, SSTP) as on an import. Other files (`ca.crt`, keys, notes) are never read by themselves, hidden files (a name starting with `.`), symbolic links and deeper sub-folders are ignored.
+- Files a config references (`ca ca.crt`, `cert`, `key`, …) are read from **the same folder** as the config and built into it, as on an import. They must pass the same trust rule.
+- A file may be at most **1 MB** and must be UTF-8 text.
+- Each file becomes one connection, named after the file without its extension (`Office.ovpn` → “Office”).
+
+### 11.2 Who can write the folder: the trust rule
+
+LinVPN reads a folder or a file only if a user other than root cannot have written it. **Every part of the path**, from `/` down to the file, must be **owned by root**, must **not be group- or world-writable** and must **not be a symbolic link**. A POSIX ACL shows in the group bits, so an ACL entry with write access fails the rule too; a read-only entry (`setfacl -m u:<user>:rX`) passes. Files referenced from a config are checked the same way.
+
+A folder that fails the rule is **ignored as a whole**: nothing in it is imported, and the connections it brought in before **stay as they are**. The **Managed configs** card then shows **Status: Ignored: unsafe permissions**, and the problem list names the folder: **managed: Ignored: users other than administrators can change it**. A user's own sub-folder that fails the rule is reported the same way; the common files still sync, and that user's existing managed connections stay. A single file that fails it is skipped and listed, and its connection stays.
+
+Users must still be able to **read** the files: LinVPN runs as the user. Make the common files `root:root 0644`. Give each user's sub-folder `root:<user> 0750` and its files `root:<user> 0640`, where `<user>` as a group is the user's own group (Ubuntu and Debian make one for every user), so no other user can read the private key. Without such a group, use a read-only ACL entry for the user instead.
+
+### 11.3 Ansible
+
+```yaml
+- name: VPN config for every user
+  ansible.builtin.copy:
+    src: vpn/Office.ovpn
+    dest: /etc/linvpn/managed/Office.ovpn
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The user's own managed folder
+  ansible.builtin.file:
+    path: "/etc/linvpn/managed/{{ vpn_user }}"
+    state: directory
+    owner: root
+    group: "{{ vpn_user }}"
+    mode: "0750"
+
+- name: The user's own VPN config
+  ansible.builtin.copy:
+    src: "vpn/{{ vpn_user }}.ovpn"
+    dest: "/etc/linvpn/managed/{{ vpn_user }}/Company.ovpn"
+    owner: root
+    group: "{{ vpn_user }}"
+    mode: "0640"
+```
+
+Run it with `become: true`. `vpn_user` is the user's login name (a host or group variable). To withdraw a config, use `state: absent` on the file; to withdraw everything, empty the folder.
+
+### 11.4 What users see, changes and problems
+
+Everything here works as in MacVPN ([17.5](user-guide.en.md#175-what-users-see) and [17.6](user-guide.en.md#176-changes-removals-and-problems) of the MacVPN guide), in LinVPN's panel and Connections window:
+
+- The managed connections are in a top-level folder **Managed**, each with a **Managed** badge, and are **read-only** (**Managed by your organisation**). Users can connect, pin and order them, give them their own colour and **Duplicate as personal connection…**.
+- **Passwords are asked at the first connect.** `auth-user-pass <file>` and `askpass <file>` lose their file name, and the file is not read; **Save in vault** keeps the answer in the user's vault.
+- **`management` lines** are commented out on import.
+- **The Managed configs card:** Connections window → **Team catalogs** → **Managed configs**, with **Folder**, **Your folder**, **Status**, **Last sync**, **Connections**, the problem list and **Sync now**.
+- **When LinVPN reads the folder:** at launch, on file system events of the folder and the user's sub-folder (inotify; changes within 2 seconds count as one), on wake from sleep, after a backup restore, when the language changes, and on **Sync now**; never by polling. With a locked vault, the sync runs right after the unlock.
+- **A changed file** updates its connection (one that is up keeps its settings until the next connect). **A removed file** removes its connection; one that is up shows **Removed from the managed folder — disappears after you disconnect** and is deleted after the disconnect. **An empty folder** removes every managed connection. **A broken file** (a forbidden directive, a missing referenced file, an unknown type, larger than 1 MB, not UTF-8) is listed as **file: reason** in the card, the other files still sync, and its connection stays as it was.
+- **Replace or update the files one by one; never delete the folder and create it again.** If the folder is missing, even for a moment, every managed connection is removed, together with its saved password.

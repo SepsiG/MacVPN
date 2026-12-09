@@ -248,7 +248,7 @@ fn run(args: &[&str]) -> (Vec<Option<String>>, u32, String) {
     std::fs::create_dir(&dir).unwrap();
     let host = DiagHost { wg: Wg::default(), logs: FileLogStore::new(dir.clone()), servers: Mutex::new(Vec::new()) };
     let s = Service::new(host);
-    let caller = Caller { sid: "S-1-5-21-1-2-3-1001".into() };
+    let caller = Caller { sid: "S-1-5-21-1-2-3-1001".into(), session: None };
     let req = |args: &[&str], body: &[u8]| Request {
         args: args.iter().map(|s| s.to_string()).collect(),
         body: Zeroizing::new(body.to_vec()),

@@ -150,13 +150,79 @@ fn file_source_paths_on_windows() {
     assert_eq!(parse_file_source(r"\Team\team.macvpncatalog").err(), Some(SourceError::NotAbsolute));
     assert_eq!(parse_file_source("/Volumes/Team/team.macvpncatalog").err(), Some(SourceError::NotAbsolute));
     // Device and verbatim paths (a pipe, a raw volume) are never a catalog file.
-    for device in
-        [r"\\.\pipe\x", r"\\?\C:\team.macvpncatalog", "//./pipe/x", r"\\?\UNC\fileserver\team\t.macvpncatalog"]
-    {
+    // With forward slashes too (Windows reads them as backslashes); found by the review on the Windows VM.
+    for device in [
+        r"\\.\pipe\x",
+        r"\\?\C:\team.macvpncatalog",
+        "//./pipe/x",
+        r"\\?\UNC\fileserver\team\t.macvpncatalog",
+        "//?/C:/team.macvpncatalog",
+        "//?/pipe/x",
+        "//?/GLOBALROOT/Device/Null",
+        "//?/UNC/fileserver/team/t.macvpncatalog",
+        "//./C:/team.macvpncatalog",
+        r"\??\C:\team.macvpncatalog",
+        "/??/C:/team.macvpncatalog",
+        r"/\?\C:\team.macvpncatalog",
+    ] {
         assert_eq!(parse_file_source(device).err(), Some(SourceError::BadPath), "{device}");
     }
     assert_eq!(parse_file_source(&format!(r"C:\{}", "a".repeat(1022))).err(), Some(SourceError::TooLong));
     assert!(parse_file_source(&format!(r"C:\{}", "a".repeat(1021))).is_ok());
+}
+
+/// A file source written on another kind of computer (a backup restored here, a subscription string made there):
+/// kept as its text and never read; only a relative or damaged path is refused.
+fn check_foreign_file_sources(foreign: &[&str], native: &str) {
+    for text in foreign {
+        let source = CatalogSource::parse_file(text);
+        assert_eq!(source, Ok(CatalogSource::ForeignFile((*text).to_string())), "{text}");
+        assert!(!source.unwrap().is_usable_here(), "{text}");
+    }
+    let native_source = CatalogSource::parse_file(native).unwrap();
+    assert_eq!(native_source, CatalogSource::File(PathBuf::from(native)));
+    assert!(native_source.is_usable_here());
+    assert_eq!(CatalogSource::parse_file("team.macvpncatalog").err(), Some(SourceError::NotAbsolute));
+    assert_eq!(CatalogSource::parse_file(r"C:team.macvpncatalog").err(), Some(SourceError::NotAbsolute));
+    assert_eq!(CatalogSource::parse_file("").err(), Some(SourceError::NotAbsolute));
+    assert_eq!(CatalogSource::parse_file(&format!("{}\nx", foreign[0])).err(), Some(SourceError::BadPath));
+    assert_eq!(
+        CatalogSource::parse_file(&format!("{}{}", foreign[0], "a".repeat(1024))).err(),
+        Some(SourceError::TooLong)
+    );
+    // The UI shows the file name only, whichever separator the other computer uses.
+    for text in foreign {
+        assert_eq!(CatalogSource::ForeignFile((*text).to_string()).redacted(), "team.macvpncatalog", "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn foreign_file_sources_on_unix() {
+    check_foreign_file_sources(
+        &[r"\\fileserver\Share\team.macvpncatalog", r"Z:\Team\team.macvpncatalog", "Z:/Team/team.macvpncatalog"],
+        "/Volumes/Team/team.macvpncatalog",
+    ); // Windows' device and verbatim paths are never a foreign file either.
+    for device in [
+        r"\\.\pipe\x",
+        r"\\?\C:\team.macvpncatalog",
+        r"\\?\UNC\fileserver\team\t.macvpncatalog",
+        r"\\?\GLOBALROOT\Device\Null",
+        r"\??\C:\team.macvpncatalog",
+    ] {
+        assert!(CatalogSource::parse_file(device).is_err(), "{device}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn foreign_file_sources_on_windows() {
+    check_foreign_file_sources(
+        &["/Volumes/Team/team.macvpncatalog", "/mnt/team/team.macvpncatalog"],
+        r"\\fileserver\Share\team.macvpncatalog",
+    );
+    // Device and verbatim paths stay refused.
+    assert_eq!(CatalogSource::parse_file(r"\\.\pipe\x").err(), Some(SourceError::BadPath));
 }
 
 #[test]

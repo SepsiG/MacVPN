@@ -185,8 +185,18 @@ pub async fn connect(app: AppHandle, state: Shared<'_>, id: String, debug: bool)
 
 #[tauri::command]
 pub async fn disconnect(state: Shared<'_>, id: String) -> Result<(), String> {
-    let item = item(&state, &id)?;
+    validate_key(&id)?;
     let shared = state.inner().clone();
+    // WinVPN's pre-logon connection: not stored, taken down by its id.
+    if crate::manage::prelogon_of(&state, &id).is_some() {
+        // A failed `down` is reported by the manager as the row's `Failed` event (the notice and the UI event), as a
+        // failed disconnect of the user's own connections is; the only other error is a row gone meanwhile.
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = shared.manager.disconnect_prelogon();
+        });
+        return Ok(());
+    }
+    let item = item(&state, &id)?;
     match item {
         ConnectionItem::Managed(c) => tauri::async_runtime::spawn_blocking(move || {
             shared.manager.disconnect(&c);

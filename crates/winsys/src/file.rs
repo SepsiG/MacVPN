@@ -43,6 +43,13 @@ pub enum Protection {
     ///
     /// [`Private`]: Protection::Private
     AdminsReadWrite,
+    /// Protected: SYSTEM and `BUILTIN\Administrators` full access, `BUILTIN\Users` read and execute (list and
+    /// traverse a folder), whoever the owner is: the WinVPN Service's `C:\ProgramData\WinVPN-Managed`, which
+    /// administrators fill and every user's app reads. Owned by Administrators the same DACL is also [`Shared`]'s
+    /// ([`Info::protection`] reports `Shared`; [`has_protection`] names the shape to test).
+    ///
+    /// [`Shared`]: Protection::Shared
+    AdminsUsersRead,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +104,7 @@ pub struct Info {
     pub reparse_tag: Option<u32>,
 }
 
-/// `BUILTIN\Users`' rights in [`Protection::Shared`].
+/// `BUILTIN\Users`' rights in [`Protection::Shared`] and [`Protection::AdminsUsersRead`].
 const USERS_READ: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 /// `BUILTIN\Administrators`' rights in [`Protection::AdminsReadWrite`]: read, write, append, attributes; no delete,
 /// no `WRITE_DAC`, no `WRITE_OWNER`.
@@ -136,6 +143,17 @@ fn descriptor_owned(owner: Sid, protection: Protection, dir: bool) -> io::Result
                     Ace::Allow(&owner, FILE_ALL_ACCESS),
                     Ace::Allow(&system, FILE_ALL_ACCESS),
                     Ace::Allow(&admins, ADMINS_READ_WRITE),
+                ],
+                flags,
+            )?
+        }
+        Protection::AdminsUsersRead => {
+            let (admins, users) = (Sid::builtin_administrators(), Sid::builtin_users());
+            Acl::new(
+                &[
+                    Ace::Allow(&system, FILE_ALL_ACCESS),
+                    Ace::Allow(&admins, FILE_ALL_ACCESS),
+                    Ace::Allow(&users, USERS_READ),
                 ],
                 flags,
             )?
@@ -672,13 +690,19 @@ fn owner_and_protection(h: HANDLE) -> io::Result<(Sid, Option<Protection>)> {
 }
 
 /// One of MacVPN's DACL shapes, exactly: protected, only explicit allow ACEs, and exactly the owner + SYSTEM
-/// (+ `BUILTIN\Users` read, or + `BUILTIN\Administrators` read and write) entries, or SYSTEM + Administrators, each
-/// ACE matching one of them and each of them present. A DACL that fits two shapes is reported as the first of
-/// Private, Shared, Admins, AdminsReadWrite.
+/// (+ `BUILTIN\Users` read, or + `BUILTIN\Administrators` read and write) entries, or SYSTEM + Administrators
+/// (+ `BUILTIN\Users` read), each ACE matching one of them and each of them present. A DACL that fits two shapes is
+/// reported as the first of Private, Shared, Admins, AdminsReadWrite, AdminsUsersRead.
 fn shape(owner: &Sid, protected: bool, aces: &[AceEntry]) -> Option<Protection> {
-    [Protection::Private, Protection::Shared, Protection::Admins, Protection::AdminsReadWrite]
-        .into_iter()
-        .find(|&p| fits(p, owner, protected, aces))
+    [
+        Protection::Private,
+        Protection::Shared,
+        Protection::Admins,
+        Protection::AdminsReadWrite,
+        Protection::AdminsUsersRead,
+    ]
+    .into_iter()
+    .find(|&p| fits(p, owner, protected, aces))
 }
 
 /// Whether `aces` (of a DACL owned by `owner`) are exactly `protection`'s entries (the flags are not looked at but
@@ -696,6 +720,7 @@ fn fits(protection: Protection, owner: &Sid, protected: bool, aces: &[AceEntry])
         Protection::AdminsReadWrite => {
             &[(owner, FILE_ALL_ACCESS), (&system, FILE_ALL_ACCESS), (&admins, ADMINS_READ_WRITE)]
         }
+        Protection::AdminsUsersRead => &[(&system, FILE_ALL_ACCESS), (&admins, FILE_ALL_ACCESS), (&users, USERS_READ)],
     };
     let is = |a: &AceEntry, sid: &Sid, mask: u32| a.sid.as_ref() == Some(sid) && a.mask == mask;
     aces.len() == expected.len()
@@ -903,6 +928,50 @@ mod tests {
         let built = descriptor_aces(&d).unwrap();
         assert_eq!(built.len(), 3);
         assert!(built.iter().any(|a| a.sid == admins.to_string() && a.mask == ADMINS_READ_WRITE && a.flags == 0));
+    }
+
+    #[test]
+    fn the_admins_users_read_shape_is_system_and_administrators_full_and_users_read() {
+        let (me, system, admins, users) =
+            (Sid::current_user().unwrap(), Sid::local_system(), Sid::builtin_administrators(), Sid::builtin_users());
+        let dir_flags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        let acl = |users_mask: u32, flags: u32| {
+            Acl::new(
+                &[
+                    Ace::Allow(&system, FILE_ALL_ACCESS),
+                    Ace::Allow(&admins, FILE_ALL_ACCESS),
+                    Ace::Allow(&users, users_mask),
+                ],
+                flags,
+            )
+            .unwrap()
+        };
+        let exact = parse(&acl(USERS_READ, dir_flags));
+        // Whoever owns it (SYSTEM when the service creates it, the user in the tests).
+        for owner in [&system, &me, &admins] {
+            assert!(fits(Protection::AdminsUsersRead, owner, true, &exact), "{owner}");
+        }
+        assert_eq!(shape(&system, true, &exact), Some(Protection::AdminsUsersRead));
+        assert_eq!(shape(&me, true, &exact), Some(Protection::AdminsUsersRead));
+        // Owned by Administrators the same DACL is also Shared's (owner + SYSTEM + Users read): `has_protection`
+        // names the shape.
+        assert_eq!(shape(&admins, true, &exact), Some(Protection::Shared));
+        assert!(!fits(Protection::AdminsUsersRead, &system, false, &exact), "not protected");
+        // Users with more than read, Admins without Users, an inherited ACE: not the shape.
+        assert!(!fits(Protection::AdminsUsersRead, &system, true, &parse(&acl(FILE_ALL_ACCESS, dir_flags))));
+        assert!(!fits(Protection::AdminsUsersRead, &system, true, &parse(&acl(USERS_READ, INHERITED_ACE))));
+        let admins_only =
+            Acl::new(&[Ace::Allow(&system, FILE_ALL_ACCESS), Ace::Allow(&admins, FILE_ALL_ACCESS)], dir_flags).unwrap();
+        assert!(!fits(Protection::AdminsUsersRead, &system, true, &parse(&admins_only)));
+        assert!(!fits(Protection::Admins, &system, true, &exact));
+        // The descriptor this crate builds for a directory is exactly the shape, inherited by what is inside.
+        let d = descriptor_owned(system.clone(), Protection::AdminsUsersRead, true).unwrap();
+        let built = descriptor_aces(&d).unwrap();
+        assert_eq!(built.len(), 3);
+        let flags = dir_flags as u8;
+        assert!(built.iter().any(|a| a.sid == system.to_string() && a.mask == FILE_ALL_ACCESS && a.flags == flags));
+        assert!(built.iter().any(|a| a.sid == admins.to_string() && a.mask == FILE_ALL_ACCESS && a.flags == flags));
+        assert!(built.iter().any(|a| a.sid == users.to_string() && a.mask == USERS_READ && a.flags == flags));
     }
 
     #[test]

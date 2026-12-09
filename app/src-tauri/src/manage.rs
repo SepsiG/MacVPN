@@ -9,10 +9,11 @@ use macvpn_app_core::connections::{PendingAction, Resolved, SaveFailure, Tab, pa
 use macvpn_app_core::editor::{EditorFields, EditorView};
 use macvpn_app_core::import_export::{self, ExportWarning, ImportReport};
 use macvpn_app_core::logs::{self, LogChunk, LogFeed};
+use macvpn_app_core::manager::PrelogonEntry;
 use macvpn_app_core::quit::QuitStep;
 use macvpn_app_core::updates::Notice;
 use macvpn_core::l10n::{self, Arg};
-use macvpn_core::models::{Connection, VPNKind};
+use macvpn_core::models::{Connection, VPNKind, uuid_string};
 use macvpn_core::wireguard_keys::KeyLine;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -40,9 +41,33 @@ pub(crate) fn managed(state: &AppState, id: &str) -> Result<Connection, String> 
     }
 }
 
+/// The selectable rows: a stored connection, a system VPN, or WinVPN's pre-logon connection.
 fn listed(state: &AppState, id: &str) -> Result<(), String> {
     validate_key(id)?;
-    state.manager.item(id).map(|_| ()).ok_or_else(|| "unknown connection".into())
+    if state.manager.item(id).is_some() || prelogon_of(state, id).is_some() {
+        Ok(())
+    } else {
+        Err("unknown connection".into())
+    }
+}
+
+/// WinVPN's pre-logon connection when `id` is its row id (not stored: it has its own detail, log and Disconnect).
+pub(crate) fn prelogon_of(state: &AppState, id: &str) -> Option<PrelogonEntry> {
+    matching_prelogon(state.manager.prelogon(), id)
+}
+
+/// `entry` when its row id is `id` (ids compare case-insensitively, as the service writes them upper-case).
+fn matching_prelogon(entry: Option<PrelogonEntry>, id: &str) -> Option<PrelogonEntry> {
+    entry.filter(|p| uuid_string(&p.id).eq_ignore_ascii_case(id))
+}
+
+/// The connection whose log is shown: a stored one, or the pre-logon row's (a value carrying only its id, name and
+/// kind).
+fn log_connection(state: &AppState, id: &str) -> Result<Connection, String> {
+    match managed(state, id) {
+        Ok(c) => Ok(c),
+        Err(e) => prelogon_of(state, id).map(|p| p.connection()).ok_or(e),
+    }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -376,7 +401,7 @@ pub struct LogEvent {
 #[tauri::command]
 pub async fn log_subscribe(app: AppHandle, state: Shared<'_>, id: Option<String>) -> Result<Option<LogEvent>, String> {
     let c = match &id {
-        Some(id) => Some(managed(&state, id)?),
+        Some(id) => Some(log_connection(&state, id)?),
         None => None,
     };
     let generation = state.log_generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -466,7 +491,9 @@ pub async fn log_save(app: AppHandle, state: Shared<'_>) -> Result<Option<Notice
         let (_, feed) = slot.as_ref().ok_or("no log")?;
         (feed.id, feed.buffer().all_text())
     };
-    let name = state.manager.connections().into_iter().find(|c| c.id == id).map(|c| c.name).unwrap_or_default();
+    let name = (state.manager.connections().into_iter().find(|c| c.id == id).map(|c| c.name))
+        .or_else(|| state.manager.prelogon().filter(|p| p.id == id).map(|p| p.name))
+        .unwrap_or_default();
     let file_name = l10n::tr("%@-log.txt", &[Arg::Str(&name)]).replace(['/', ':'], "-");
     let Some(path) = crate::dialogs::choose_save_path(&app, &state, MANAGE_WINDOW, file_name, None).await? else {
         return Ok(None);
@@ -480,7 +507,7 @@ pub async fn log_save(app: AppHandle, state: Shared<'_>) -> Result<Option<Notice
 /// again (a new generation: the tail starts over). A failure comes back as the alert.
 #[tauri::command]
 pub async fn log_clear(state: Shared<'_>, id: String) -> Result<Option<Notice>, String> {
-    let c = managed(&state, &id)?;
+    let c = log_connection(&state, &id)?;
     let shared = state.inner().clone();
     let cleared = blocking(move || {
         let platform = crate::platform::get();
@@ -542,6 +569,24 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prelogon_row_is_found_by_its_id_in_any_case() {
+        let entry = PrelogonEntry {
+            id: uuid::Uuid::from_u128(0x0f1e2d3c_4b5a_8978_8796_a5b4c3d2e1f0),
+            name: "Office".into(),
+            state: macvpn_core::models::ConnectionState::Connecting,
+            iface: None,
+        };
+        let id = "0F1E2D3C-4B5A-8978-8796-A5B4C3D2E1F0";
+        assert_eq!(matching_prelogon(Some(entry.clone()), id), Some(entry.clone()));
+        assert_eq!(matching_prelogon(Some(entry.clone()), &id.to_lowercase()), Some(entry.clone()));
+        assert_eq!(matching_prelogon(Some(entry.clone()), "0F1E2D3C-4B5A-8978-8796-A5B4C3D2E1F1"), None);
+        assert_eq!(matching_prelogon(None, id), None);
+        // Its log is read as an OpenVPN connection with its id and name (it is not stored).
+        let c = entry.connection();
+        assert_eq!((c.id, c.name.as_str(), c.kind), (entry.id, "Office", VPNKind::Openvpn));
+    }
 
     #[test]
     fn kinds_are_allow_listed() {

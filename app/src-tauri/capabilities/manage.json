@@ -91,6 +91,8 @@
     "allow-publication-rotate-team-key",
     "allow-publication-copy-subscription",
     "allow-publication-forget",
-    "allow-catalog-copy-team-key"
+    "allow-catalog-copy-team-key",
+    "allow-managed-view",
+    "allow-managed-sync-now"
   ]
 }

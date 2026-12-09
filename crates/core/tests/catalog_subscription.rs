@@ -191,3 +191,26 @@ fn catalog_id_and_min_version_round_trip_and_are_checked() {
         assert_eq!(parse_subscription(&encoded(&bad)).err(), Some(SubscriptionError::Malformed), "{to}");
     }
 }
+
+/// A file source made on another kind of computer (a Windows share pasted on a Mac, a Mac volume on Windows): the
+/// string is read with the team key, the fingerprint and the bound first download, and its path is kept as written
+/// (the app asks for the file on this computer).
+#[test]
+fn a_file_source_of_another_kind_of_computer_is_kept_as_written() {
+    const FOREIGN: &str =
+        if cfg!(windows) { "/Volumes/Team/team.macvpncatalog" } else { r"\\fileserver\Team\team.macvpncatalog" };
+    let base = https_subscription();
+    let s = SubscriptionString {
+        source: CatalogSource::ForeignFile(FOREIGN.into()),
+        team_key: TeamKey::generate(&FixedEntropy::new(6)).unwrap(),
+        fingerprint: base.fingerprint,
+        catalog_id: Some(uuid::Uuid::from_u128(7)),
+        min_version: Some(3),
+    };
+    let text = format_subscription(&s);
+    let v: serde_json::Value = serde_json::from_str(&json_of(&text)).unwrap();
+    assert_eq!(v["source"]["file"], FOREIGN);
+    let parsed = parse_subscription(&text).unwrap();
+    same(&parsed, &s);
+    assert!(!parsed.source.is_usable_here());
+}

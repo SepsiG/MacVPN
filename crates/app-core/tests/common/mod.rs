@@ -58,9 +58,16 @@ pub struct MockHelper {
     logs: Mutex<HashMap<Uuid, std::path::PathBuf>>,
     /// The running tunnels whose log wants the secrets (`HelperClient::wants_log_secrets`).
     wants_log: Mutex<std::collections::HashSet<Uuid>>,
+    /// `HelperClient::may_report_prelogon` (WinVPN's pre-logon connection).
+    prelogon: std::sync::atomic::AtomicBool,
 }
 
 impl MockHelper {
+    /// The helper may report a pre-logon connection (as WinVPN's service clients do).
+    pub fn report_prelogon(&self, on: bool) {
+        self.prelogon.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// `id`'s running tunnel was adopted without its secrets.
     pub fn want_log_secrets(&self, id: &Uuid) {
         self.wants_log.lock().unwrap().insert(*id);
@@ -194,6 +201,10 @@ impl HelperClient for MockHelper {
     fn respond(&self, id: &Uuid, kind: AuthResponseKind, response: &str) -> Result<(), String> {
         let payload = kind.stdin_payload(response).ok_or_else(|| "invalid code".to_string())?;
         self.run(respond_line(id), Some(payload)).map(|_| ())
+    }
+
+    fn may_report_prelogon(&self) -> bool {
+        self.prelogon.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn log_path(&self, id: &Uuid) -> Option<std::path::PathBuf> {

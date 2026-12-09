@@ -259,6 +259,8 @@ pub fn after_unlock(state: &Arc<AppState>) {
     sync_native_profiles(state);
     // The team catalogs refresh once (the scheduler skipped its rounds while locked).
     state.catalog.service.unlocked();
+    // The managed folder syncs (a sync that found the vault locked runs now).
+    state.managed.unlocked();
     // Files opened from Finder while it was locked (unless a create window is still in progress).
     crate::open_files::flush(state);
 }
@@ -674,6 +676,11 @@ pub fn after_fresh_restore(state: &Arc<AppState>) {
     state.poller.wake();
     crate::control::launch(state);
     state.publisher.mark();
+    // The scheduler plans again (it may sleep without a timer): a restored subscription this run has not tried
+    // yet downloads at once; one it already tried waits for its interval.
+    state.catalog.service.reschedule();
+    // The managed folder syncs: the restored managed connections follow this machine's folder again.
+    state.managed.request();
 }
 
 // MARK: - Unlock

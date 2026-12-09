@@ -16,7 +16,7 @@
 //! broken across lines by a mail client is refused rather than guessed at.
 
 use super::keys::{Fingerprint, FingerprintError, TeamKey, TeamKeyError};
-use super::source::{CatalogSource, HttpsUrl, SourceError, parse_file_source};
+use super::source::{CatalogSource, HttpsUrl, SourceError};
 use crate::models::{parse_uuid, uuid_string};
 use crate::vault::wiped_json::{WipedValue, parse_strict, to_wiped_vec};
 use base64::Engine as _;
@@ -86,7 +86,8 @@ impl fmt::Display for SubscriptionError {
 
 impl std::error::Error for SubscriptionError {}
 
-/// Parses a pasted subscription string (outer white space trimmed, nothing else).
+/// Parses a pasted subscription string (outer white space trimmed, nothing else). A file path made on another kind of
+/// computer is kept as [`CatalogSource::ForeignFile`] (the app asks for the file on this computer).
 pub fn parse_subscription(input: &str) -> Result<SubscriptionString, SubscriptionError> {
     let input = input.trim();
     if input.chars().count() > MAX_SUBSCRIPTION_CHARS {
@@ -126,7 +127,7 @@ pub fn parse_subscription(input: &str) -> Result<SubscriptionString, Subscriptio
             let text = value.as_str().ok_or(SubscriptionError::Malformed)?;
             match kind.as_str() {
                 "https" => CatalogSource::Https(HttpsUrl::parse(text).map_err(SubscriptionError::Source)?),
-                "file" => CatalogSource::File(parse_file_source(text).map_err(SubscriptionError::Source)?),
+                "file" => CatalogSource::parse_file(text).map_err(SubscriptionError::Source)?,
                 _ => return Err(SubscriptionError::Malformed),
             }
         }
@@ -145,6 +146,7 @@ pub fn format_subscription(s: &SubscriptionString) -> Zeroizing<String> {
     match &s.source {
         CatalogSource::Https(url) => source.insert("https".into(), Value::String(url.as_str().into())),
         CatalogSource::File(path) => source.insert("file".into(), Value::String(path.to_string_lossy().into_owned())),
+        CatalogSource::ForeignFile(text) => source.insert("file".into(), Value::String(text.clone())),
     };
     let mut root = Map::new();
     root.insert("v".into(), Value::from(VERSION));

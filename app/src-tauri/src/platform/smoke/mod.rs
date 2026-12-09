@@ -244,6 +244,7 @@ impl HelperClient for FakeHelper {
                 ip: Some("10.99.0.2".into()),
                 since: Some(*since),
                 dns: None,
+                prelogon: None,
             })
             .collect())
     }

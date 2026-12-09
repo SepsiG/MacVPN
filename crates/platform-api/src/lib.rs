@@ -59,7 +59,7 @@ pub use macvpn_core::TargetOs;
 pub use macvpn_core::catalog::fetch::CatalogFetcher;
 pub use macvpn_core::vault::{Entropy, KeyStore, LegacyKeychain};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// One handle per platform crate; the app's `platform` module returns `&'static dyn Platform`.
@@ -110,5 +110,10 @@ pub trait Platform: Send + Sync {
     /// The physical network (auto-reconnect). Default: none.
     fn network(&self) -> &dyn NetworkProbe {
         &NoNetworkProbe
+    }
+    /// The managed folder an administrator fills with VPN configs (files for every user, and one sub-folder per
+    /// login name: [`SystemInfo::login_name`]). It need not exist. Default: none (no managed configs).
+    fn managed_root(&self) -> Option<PathBuf> {
+        None
     }
 }

@@ -340,6 +340,11 @@ impl Platform for LinPlatform {
     fn network(&self) -> &dyn NetworkProbe {
         if self.is_sandbox() { &NoNetworkProbe } else { &NETWORK }
     }
+
+    /// `/etc/linvpn/managed` (the package ships it; the sandbox's too: it is only read).
+    fn managed_root(&self) -> Option<PathBuf> {
+        Some(PathBuf::from("/etc/linvpn/managed"))
+    }
 }
 
 // MARK: - System

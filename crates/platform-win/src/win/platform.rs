@@ -221,6 +221,12 @@ impl Platform for WinPlatform {
         if self.sandbox.is_some() { &NoNetworkProbe } else { &WinNetwork }
     }
 
+    /// `C:\ProgramData\WinVPN-Managed` (`FOLDERID_ProgramData`, never `%ProgramData%`; the WinVPN Service creates
+    /// it; the sandbox's too: it is only read).
+    fn managed_root(&self) -> Option<PathBuf> {
+        macvpn_winsys::known::program_data().ok().map(|p| p.join("WinVPN-Managed"))
+    }
+
     /// `\\.\pipe\WinVPN-control-<SID>`. Without the user's SID: the inert transport, which binds nothing (fail
     /// closed: the control API stays off and says why).
     fn control_transport(&self) -> Arc<dyn ControlTransport> {
@@ -356,6 +362,11 @@ impl SystemInfo for WinPlatform {
     /// Only the helper's installer uses it (2b).
     fn user_name(&self) -> Option<String> {
         None
+    }
+
+    /// `GetUserNameW`: the account name without the domain.
+    fn login_name(&self) -> Option<String> {
+        system::login_name()
     }
 
     fn temporary_directory(&self) -> Result<PathBuf, PlatformError> {

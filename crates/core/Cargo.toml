@@ -40,6 +40,8 @@ libc = "0.2.191"
 # release gate in scripts/build-dmg.sh checks it).
 [target.'cfg(target_os = "macos")'.dependencies]
 rusqlite = { version = "=0.40.2", features = ["bundled-sqlcipher"], optional = true }
+# The managed folder's trust check reads a path's extended ACL (`acl_get_*`; core itself has no `unsafe`).
+exacl = { version = "0.13.0", optional = true }
 
 # Windows: SQLCipher 4 with a vendored OpenSSL (docs/superpowers/spikes/2026-10-20-windows-check-spike.md, decision
 # B), so the vault compiles and its tests run on Windows CI. It puts openssl-src and openssl-sys into Cargo.lock, but
@@ -60,7 +62,7 @@ rusqlite = { version = "=0.40.2", features = ["bundled-sqlcipher-vendored-openss
 [features]
 # The vault code (key hierarchy, database). Only the app side (app-core, platform-mac) enables it; the root layer
 # (mvpn) never does, and the release gate in scripts/build-dmg.sh checks that mvpn links no SQLite.
-vault = ["dep:argon2", "dep:chacha20poly1305", "dep:rusqlite"]
+vault = ["dep:argon2", "dep:chacha20poly1305", "dep:rusqlite", "dep:exacl"]
 # Test-only helpers (the cheap `KdfParams::insecure_for_tests`). Enabled only by this crate's own dev-dependency on
 # itself, never by a production crate.
 test-support = []
@@ -135,6 +137,22 @@ required-features = ["vault"]
 
 [[test]]
 name = "catalog_admin_file"
+required-features = ["vault"]
+
+[[test]]
+name = "managed_scope"
+required-features = ["vault"]
+
+[[test]]
+name = "managed_payload"
+required-features = ["vault"]
+
+[[test]]
+name = "managed_trust"
+required-features = ["vault"]
+
+[[test]]
+name = "managed_scan"
 required-features = ["vault"]
 
 [dev-dependencies]

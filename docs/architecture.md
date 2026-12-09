@@ -497,7 +497,8 @@ The Windows counterpart of the root layer (spec 4.1; [the 2b plan](superpowers/p
   refuses the console's markers in the shipped exe. At every start the service sets its own recovery actions
   (`winsys::scm::set_recovery`: restart after 5 s and 30 s, reset after a day; Windows Installer's own table cannot,
   error 1939).
-- **The protocol** (`macvpn_core::service_proto`, `SERVICE_VERSION` 2 from 2.1.15, for the DNS requests): one request per pipe connection, the
+- **The protocol** (`macvpn_core::service_proto`, `SERVICE_VERSION` 2 from 2.1.15, for the DNS requests; 3 for the
+  pre-logon requests, see [Pre-logon VPN](#pre-logon-vpn-2026-12-09)): one request per pipe connection, the
   argument list of `mvpn` (`up|down <kind> <id> [--debug] [--accept-risky …] [--lang en|hu]`, `respond`, `status`,
   `version`, `engine`, `auth-state <id>`, `log <id> <offset>`, `clear-log <id>`, `liveness <id>`, `traffic <id>`, `wireguard-check`, `wireguard-update`,
   `dns-check <id>`, `dns-apply <id>`, `dns-release <id>`; see [Windows and Linux DNS](#windows-and-linux-dns)) plus the framed
@@ -549,6 +550,62 @@ The Windows counterpart of the root layer (spec 4.1; [the 2b plan](superpowers/p
   …); the console over SSH as a standard user (`service_client.rs`, `wireguard_update.rs`, `openvpn_fake.rs`); the
   admin set (`service_admin`, `wireguard_admin`, `openvpn_installed`, `openvpn_e2e`, winsys `service_pipe`; ignored
   everywhere else) in CI's `windows-admin` job and in the maintainer's elevated checklist run.
+
+#### Pre-logon VPN (2026-12-09)
+
+Spec `docs/superpowers/specs/2026-12-09-win-prelogon-design.md`, plan `docs/superpowers/plans/2026-12-09-win-prelogon.md`;
+the admin guide is section 18 of the WinVPN user guide.
+
+- **`crates/plap` (`WinVPNPLAP.dll`)**: a PLAP credential provider (`CPUS_PLAP` only; every other scenario is
+  `E_NOTIMPL`), loaded by LogonUI.exe as SYSTEM. Pure modules (`texts`, `wire`, `tile`) build and test on every OS;
+  `client` and `com` are Windows-only. It links `windows` 0.62.2, `macvpn-winsys` (the SYSTEM-owned pipe check) and
+  `zeroize`, never `macvpn-core`; `build.rs` links the VC runtime statically (Windows does not ship
+  `vcruntime140.dll`). Its texts are a static EN/HU table checked against `strings.json`. Every COM entry point is
+  wrapped in `catch_unwind`, and LogonUI's thread never waits on the pipe without a deadline: the list loads on a
+  worker at `SetUsageScenario` (asked again after 2 s and 5 s when the service does not answer, e.g. still starting)
+  and `CredentialsChanged` goes through an `AgileReference`; `Connect` rechecks its tile against a fresh
+  `prelogon-list`, so a stale tile never takes down a connection it did not show, then polls `prelogon-status` every
+  500 ms (the only polling, it ends when `Connect` returns) for at most 60 s of attempt time (a code prompt pauses
+  the clock). Connected → `GetSerialization` answers `CPGSR_NO_CREDENTIAL_FINISHED` (LogonUI returns to the sign-in
+  tiles). No configs and no problem → no tile (R21). `DllCanUnloadNow` answers `S_FALSE`.
+- **The service's requests** (`crates/helper/src/windows/prelogon.rs`, pure; the host side in `windows/sys`):
+  `prelogon-list|up|status|respond|down` (`PRELOGON_SERVICE_VERSION` = `SERVICE_VERSION` 3), accepted only from
+  `S-1-5-18` (`Host::prelogon`, `PrelogonSource::is_prelogon_caller`); anyone else gets the usage error. The folder
+  `WinVPN-Managed\prelogon` (`sys/prelogon_dir.rs`) is created at service start with `Protection::Admins`, only
+  below a `WinVPN-Managed` in order; an existing one must be a real directory owned by SYSTEM or Administrators,
+  admin-only from the managed root down and not `readable_by_others` (`winsys::acl_check`), else it is never
+  repaired and the list's `problem` says so. Every file (config or referenced file) passes the same rule on its own
+  (a moved-in file keeps its DACL, and "Bypass traverse checking" would let anyone open it by path). It is scanned
+  with the managed folder's scan (`core::managed`, now built without `vault`; `prelogon` is a reserved folder name
+  there); only OpenVPN configs without a blocking issue or a risky directive are listed, credential-file lines are
+  stripped; the reasons for the others go to `service.log` (`pre-logon: <file>: <reason>`), never to the sign-in
+  screen. Ids: file id = 16 hex digits of SHA-256 over the case-folded name, connection id = a v8 UUID over the
+  file id (stable across restarts, so the log stays with its config).
+- **One owner, the existing paths**: the connection runs through `up`/`status`/`respond`/`down` with the synthetic
+  caller `prelogon` (`PRELOGON_OWNER`), so the engine, the log, DNS and the epoch rules are unchanged. At most one
+  pre-logon connection (the slot is reserved under the record's lock); it counts against `MAX_TOTAL`. `owners()`
+  leaves `prelogon` out (a logoff never drops it); `shutdown` drops it. Web sign-in fails the attempt; a dynamic
+  challenge comes back as `needs-response`, answered with `prelogon-respond`.
+- **Handover**: `Caller.session` comes from the pipe peer's pid (`ProcessIdToSessionId`); a `prelogon-up` without
+  it is refused. On `WTS_SESSION_LOGON` a one-shot thread reads the session's user SID (`session::after_logon`:
+  tries at 0, 2 and 5 s) and moves the connection and its log to that SID (`hand_over_prelogon`, only for the
+  record's own session). From then on it is the user's connection: their logoff drops it. A handed-over connection
+  whose user has no session left counts as the sign-in screen's again (it may be listed and taken down there).
+- **The app**: `status` adds `"prelogon":"<name>"` to the handed-over entry (`RootStatus.prelogon`), only for its
+  owner. The manager keeps it apart from the stored connections (`ManagerSnapshot.prelogon`, `ViewModel.prelogon`,
+  `RowView.prelogon`), queries `status` for 120 s after start when `HelperClient::may_report_prelogon` (Windows) and
+  while the row is shown, and the UI shows it first, above the folder tree, as a read-only row (type "Pre-logon")
+  with a read-only detail (`PrelogonDetail.svelte`: state, traffic, log, Disconnect).
+- **The MSI**: feature `PreLogon` (Level 1000; on with `ADDLOCAL=ALL`, or with `PRELOGON=1` at a first install or
+  over 2.1.16 and older only: the Upgrade row's migrate-features bit (513) makes MigrateFeatureStates keep an
+  installed version's state, Absent too, over the condition; kept on upgrades the same way), 64-bit component `WinVPNPLAPDll` with the COM class (`InprocServer32` = the DLL, Apartment) and the
+  `PLAP Providers` key, fixed CLSID `{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}`; see [The WinVPN MSIs](#the-winvpn-msis).
+- **Tests**: pure tests on every OS (`helper/tests/service_prelogon.rs`, `plap/tests/{texts,wire,tile}.rs`,
+  `app-core/tests/prelogon_row.rs`, Vitest); `crates/helper/tests/prelogon_console.rs` (VM, console with the
+  `--prelogon-dir` test seam, debug builds only); `crates/plap/tests/com_host.rs` (VM: loads the DLL in-process and
+  drives it like LogonUI against a console service on a test pipe); `crates/plap/tests/registration_admin.rs` (CI
+  `windows-admin`: the installed registration, and the real service refusing a non-SYSTEM caller). The real sign-in
+  screen is in the manual checklist ("VPN a bejelentkezés előtt").
 
 ### app-core
 
@@ -1776,8 +1833,8 @@ statically (no crypto or SQLite DLL imported, `scripts/pe-imports.mjs`); the WiX
 and the MSI's tables read without installing (`scripts/msi-query.ps1`): ProductName, ProductVersion, the fixed
 UpgradeCode, the Start-menu shortcut with the AppUserModelID `local.winvpn`, `.ovpn`, `.sstp` and `.macvpncatalog`
 as default associations and `.conf` under "Open with" only. Its files, unpacked with WiX's `dark.exe -x`, must equal
-`scripts/bundle-baseline/winvpn-msi-files.txt` (`WinVPN.exe`, `WinVPNService.exe`, `wireguard.dll` and
-`THIRD-PARTY-NOTICES.txt` in `PFiles/WinVPN`), the
+`scripts/bundle-baseline/winvpn-msi-files.txt` (`WinVPN.exe`, `WinVPNService.exe`, `wireguard.dll`, `WinVPNPLAP.dll`
+and `THIRD-PARTY-NOTICES.txt` in `PFiles/WinVPN`), the
 notices inside must equal the committed file. The binary gates above run on the `WinVPN.exe` unpacked from the MSI
 (what ships), which must equal cargo's `target/<triple>/release/WinVPN.exe` but for the bundle-type marker the Tauri
 bundler patches into the copy it bundles (`__TAURI_BUNDLE_TYPE_VAR_UNK` → `…_MSI`; it restores the unpatched exe
@@ -1785,7 +1842,14 @@ after a successful bundle; not compared in a signed build). `--arch x64|arm64|bo
 picks the architectures. From 2b the MSI also carries the service (WiX fragment `wix/service.wxs.in`: `ServiceInstall`
 LocalSystem automatic, `ServiceControl`, no failure-actions table) and the pinned `wireguard.dll`; their gates check
 the service exe (machine, subsystem, no debug markers, no SQLite, an exact import list) and the DLL (the pinned SHA-256
-and the `WireGuard LLC` signer), before the build and again on the unpacked MSI. Authenticode signing runs only when `WINVPN_SIGN_THUMBPRINT` and
+and the `WireGuard LLC` signer), before the build and again on the unpacked MSI. The pre-logon plan adds the optional
+feature `PreLogon` (off by default: Level 1000, on with `ADDLOCAL=ALL`, or `PRELOGON=1` at a first install only;
+upgrades keep its state, Absent included) with
+`WinVPNPLAP.dll` (macvpn-plap's release `cdylib`) and its registry rows (the COM class and the `PLAP Providers` key,
+see [Pre-logon VPN](#pre-logon-vpn-2026-12-09)); its gates check the DLL (machine, exactly the `DllCanUnloadNow` and
+`DllGetClassObject` exports, read from the export table, no test-pipe switch, an exact import list without
+`vcruntime140.dll`) before the build and again unpacked, and the Feature, Condition, FeatureComponents and Registry
+rows and the DLL's component (INSTALLDIR, its key path, 64-bit: Attributes bit 256). Authenticode signing runs only when `WINVPN_SIGN_THUMBPRINT` and
 `WINVPN_SIGN_TIMESTAMP_URL` are set (off by default and in CI). Where the Windows Installer service cannot be
 reached (an OpenSSH key logon), `WINVPN_WIX_NO_ICE=1` links the MSI without ICE validation (refused when `CI` is
 set; CI validates). `scripts/win-remote.sh` runs every command with `CI=1` except `msi`, which runs

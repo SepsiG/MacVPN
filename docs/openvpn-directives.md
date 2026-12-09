@@ -175,7 +175,11 @@ MacVPN is tested against the Homebrew build of OpenVPN 2.7.8 (`/opt/homebrew/sbi
 
 ## Management interface and MFA
 
-MacVPN uses the OpenVPN management interface internally for multi-factor authentication (static and dynamic challenge, `CR_TEXT`, web / SAML / push sign-in). Every `management*` directive stays **FORBIDDEN** in configs, with or without acknowledgement; only `mvpn` adds the options, after `--config`, so they override anything a config could say:
+MacVPN uses the OpenVPN management interface internally for multi-factor authentication (static and dynamic challenge, `CR_TEXT`, web / SAML / push sign-in). Every `management*` directive stays **FORBIDDEN** in configs, with or without acknowledgement; only `mvpn` adds the options, after `--config`, so they override anything a config could say.
+
+**On import** a `management*` line (outside an inline data block) is not an error: profiles made for the Windows OpenVPN GUI's pre-logon mode carry them, so the import comments each one out as `# [disabled on import] <original line>` and the rest of the profile imports normally. A config edited by hand is still validated strictly.
+
+The options `mvpn` adds:
 
 ```
 --management /var/run/macvpn/<id>/mgmt.sock unix --management-client-user root

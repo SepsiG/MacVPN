@@ -228,7 +228,7 @@ impl CatalogFetcher for CurlCatalogFetcher {
     fn fetch(&self, req: &FetchRequest) -> Result<FetchOutcome, CatalogError> {
         match req.source {
             CatalogSource::Https(url) => self.fetch_https(url, req.bearer, req.previous),
-            CatalogSource::File(_) => Err(io("not an HTTPS source")),
+            CatalogSource::File(_) | CatalogSource::ForeignFile(_) => Err(io("not an HTTPS source")),
         }
     }
 }

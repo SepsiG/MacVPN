@@ -68,8 +68,9 @@ export function teamKeyComplete(input: string): boolean {
 export interface AddForm {
   /// A subscription string that the backend parsed (kept for "Check"; never shown again).
   subscription: string | null;
-  /// What the parse showed: the source and the fingerprint the administrator sent.
-  parsed: { kind: 'https' | 'file'; source: string; fingerprint: string } | null;
+  /// What the parse showed: the source and the fingerprint the administrator sent; `foreignFile`: the file is a path of
+  /// another kind of computer, so the user chooses the catalog file on this one (`fileName`).
+  parsed: { kind: 'https' | 'file'; source: string; fingerprint: string; foreignFile?: boolean } | null;
   sourceKind: 'https' | 'file';
   url: string;
   /// The chosen file's name (the path stays in the backend).
@@ -89,9 +90,10 @@ export function openedFileForm(fileName: string): AddForm {
   return { ...emptyForm(), sourceKind: 'file', fileName };
 }
 
-/// "Check" can run: a parsed subscription string, or a source with a complete team key and fingerprint.
+/// "Check" can run: a parsed subscription string (with the file chosen here if its file is on another kind of
+/// computer), or a source with a complete team key and fingerprint.
 export function canCheck(form: AddForm): boolean {
-  if (form.subscription !== null && form.parsed !== null) return true;
+  if (form.subscription !== null && form.parsed !== null) return !form.parsed.foreignFile || form.fileName !== null;
   const source = form.sourceKind === 'https' ? form.url.trim() !== '' : form.fileName !== null;
   return source && teamKeyComplete(form.teamKey) && fingerprintComplete(form.fingerprint);
 }
@@ -107,7 +109,8 @@ export function previewInput(form: AddForm): {
 } {
   const token = form.token.trim() === '' ? null : form.token.trim();
   if (form.subscription !== null) {
-    return { subscription: form.subscription, url: null, chosenFile: false, teamKey: null, fingerprint: null, token };
+    const chosenFile = form.parsed?.foreignFile === true;
+    return { subscription: form.subscription, url: null, chosenFile, teamKey: null, fingerprint: null, token };
   }
   return {
     subscription: null,

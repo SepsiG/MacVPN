@@ -17,6 +17,12 @@ pub trait SystemInfo: Send + Sync {
     fn user_owner(&self) -> Result<FileOwner, PlatformError>;
     /// The login name of the user running the app (the helper's installer grants it the helper); `None`: unknown.
     fn user_name(&self) -> Option<String>;
+    /// The login name the managed folder's per-user sub-folder is named after: the account's short name (macOS,
+    /// Linux: the uid's user database entry), the account name without the domain (Windows: `sAMAccountName`).
+    /// `None`: unknown. Default: [`SystemInfo::user_name`].
+    fn login_name(&self) -> Option<String> {
+        self.user_name()
+    }
     fn temporary_directory(&self) -> Result<PathBuf, PlatformError>;
     fn local_date(&self, unix: f64) -> String;
     fn local_date_time(&self, unix: f64, language: AppLanguage) -> String;

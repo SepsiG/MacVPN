@@ -55,7 +55,13 @@
   </header>
 
   {#if sub.error}
-    <p class="problem" role="alert"><Icon name="warning" /><span>{sub.error}</span></p>
+    <p class="problem" role="alert">
+      <Icon name="warning" /><span>{sub.error}</span>
+      {#if sub.status === 'sourceNotUsable'}
+        <!-- A file of another kind of computer (a restored backup): the source edit, starting on the file. -->
+        <button class="choose-file" onclick={() => onedit('source')}>{tr('Choose File…')}</button>
+      {/if}
+    </p>
   {/if}
 
   <div class="card">
@@ -215,6 +221,10 @@
     height: 15px;
     margin-top: 1px;
     color: var(--state-fail);
+  }
+  .problem .choose-file {
+    flex: none;
+    margin-left: auto;
   }
   .card {
     display: flex;

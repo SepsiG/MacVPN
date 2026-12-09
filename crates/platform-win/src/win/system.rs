@@ -1,4 +1,4 @@
-//! Known folders and the local time.
+//! Known folders, the login name and the local time.
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData, FOLDERID_System, FOLDERID_Windows,
     KF_FLAG_DEFAULT, SHGetKnownFolderPath,
@@ -54,6 +55,21 @@ pub(crate) fn system32() -> Option<PathBuf> {
 /// `FOLDERID_Windows` (`C:\Windows`): `SystemRoot` of the curl runner's environment.
 pub(crate) fn windows_dir() -> Option<PathBuf> {
     known_folder(&FOLDERID_Windows)
+}
+
+/// The account name this process runs as, without the domain (`GetUserNameW`: the `sAMAccountName` of a domain
+/// account); `None` if the call fails.
+pub(crate) fn login_name() -> Option<String> {
+    // UNLEN (256) + the NUL.
+    let mut buf = [0u16; 257];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` is valid for writes of `len` u16s; `len` is a valid in/out pointer.
+    if unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) } == 0 {
+        return None;
+    }
+    // `len` counts the NUL on success.
+    let name = String::from_utf16(buf.get(..(len as usize).saturating_sub(1))?).ok()?;
+    (!name.is_empty()).then_some(name)
 }
 
 /// The local (y, m, d, h, mi, s) of a Unix time; `None` before 1601 or past the system's range.

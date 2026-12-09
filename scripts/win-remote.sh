@@ -39,7 +39,7 @@ die() { echo "error: $*" >&2; exit 1; }
 # The CI windows job's packages plus the ones phase 2 adds; a package whose crate does not exist yet is left out.
 PACKAGES=()
 for pkg_dir in macvpn-core:crates/core macvpn-app-core:crates/app-core macvpn-platform-api:crates/platform-api \
-  macvpn-platform-win:crates/platform-win macvpn-helper:crates/helper macvpn-winsys:crates/winsys \
+  macvpn-platform-win:crates/platform-win macvpn-helper:crates/helper macvpn-winsys:crates/winsys macvpn-plap:crates/plap \
   macvpn-control-client:examples/macvpn-control-client; do
   if [ -f "${pkg_dir#*:}/Cargo.toml" ]; then PACKAGES+=(-p "${pkg_dir%%:*}"); fi
 done

@@ -116,24 +116,49 @@ pub(crate) fn user_sids() -> io::Result<HashSet<String>> {
     };
     let mut users = HashSet::new();
     for id in ids {
-        let mut token: HANDLE = std::ptr::null_mut();
-        // SAFETY: a session id from the list; `token` is a valid out pointer.
-        if unsafe { WTSQueryUserToken(id, &mut token) } == 0 {
-            let e = io::Error::last_os_error();
-            let gone = [ERROR_NO_TOKEN, ERROR_CTX_WINSTATION_NOT_FOUND, ERROR_FILE_NOT_FOUND];
-            if e.raw_os_error().is_some_and(|c| gone.iter().any(|&g| g as i32 == c)) {
-                continue;
-            }
-            return Err(e);
+        if let Some(sid) = user_of(id)? {
+            users.insert(sid);
         }
-        if token.is_null() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "no token"));
-        }
-        // SAFETY: a primary token handle the call just returned; nobody else owns it; closed on drop.
-        let token = unsafe { OwnedHandle::from_raw_handle(token) };
-        users.insert(Sid::of_token(token.as_handle())?.to_string());
     }
     Ok(users)
+}
+
+/// The user of session `id` as a SID string (`WTSQueryUserToken`: SYSTEM only); `None` when the session has no
+/// user (yet) or is gone.
+pub(crate) fn user_of(id: u32) -> io::Result<Option<String>> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: a session id; `token` is a valid out pointer.
+    if unsafe { WTSQueryUserToken(id, &mut token) } == 0 {
+        let e = io::Error::last_os_error();
+        let gone = [ERROR_NO_TOKEN, ERROR_CTX_WINSTATION_NOT_FOUND, ERROR_FILE_NOT_FOUND];
+        if e.raw_os_error().is_some_and(|c| gone.iter().any(|&g| g as i32 == c)) {
+            return Ok(None);
+        }
+        return Err(e);
+    }
+    if token.is_null() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "no token"));
+    }
+    // SAFETY: a primary token handle the call just returned; nobody else owns it; closed on drop.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    Ok(Some(Sid::of_token(token.as_handle())?.to_string()))
+}
+
+/// The pauses before each look at the new session's user: the token can lag behind the logon event.
+const LOGON_PAUSES: [Duration; 3] = [Duration::ZERO, Duration::from_secs(2), Duration::from_secs(5)];
+
+/// A user signed in on `session` while a sign-in screen connection runs: it becomes theirs (plan R13).
+pub fn after_logon<H: Host>(service: &Service<H>, session: u32, log: &ServiceLog) {
+    for pause in LOGON_PAUSES {
+        std::thread::sleep(pause);
+        if let Ok(Some(sid)) = user_of(session) {
+            if service.hand_over_prelogon(session, &sid) {
+                log.line("pre-logon connection handed over to the signed-in user");
+            }
+            return;
+        }
+    }
+    log.line("pre-logon: the signed-in user cannot be read; the connection stays with the sign-in screen");
 }
 
 #[cfg(test)]
@@ -174,6 +199,7 @@ mod tests {
             problem: None,
             facts: facts_fn(None),
             dns: None,
+            prelogon: None,
         };
         let service = Service::new(host);
         let up = |sid: &str, id: &str| {
@@ -182,7 +208,7 @@ mod tests {
                 args: ["up", "wireguard", id].iter().map(|s| s.to_string()).collect(),
                 body: Zeroizing::new(body),
             };
-            assert_eq!(service.handle(&Caller { sid: sid.into() }, &req).code, 0);
+            assert_eq!(service.handle(&Caller { sid: sid.into(), session: None }, &req).code, 0);
         };
         let (a, b) = ("0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0", "1F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0");
         up("S-1-5-21-1-2-3-1001", a);

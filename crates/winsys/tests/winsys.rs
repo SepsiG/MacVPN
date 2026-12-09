@@ -204,7 +204,13 @@ fn has_protection_names_the_shape_and_its_inheritance() {
     let open = tmp.0.join("open");
     fs::create_dir(&open).unwrap();
     let o = file::open_metadata(&open, false).unwrap();
-    for p in [Protection::Private, Protection::Shared, Protection::Admins, Protection::AdminsReadWrite] {
+    for p in [
+        Protection::Private,
+        Protection::Shared,
+        Protection::Admins,
+        Protection::AdminsReadWrite,
+        Protection::AdminsUsersRead,
+    ] {
         assert!(!file::has_protection(&o, p, true).unwrap(), "{p:?}");
     }
 }
@@ -253,6 +259,32 @@ fn an_admins_read_write_file_lets_another_elevated_administrator_read_and_write_
     // The owner keeps full control (the checks are exact, not "at least").
     let me = Sid::current_user().unwrap();
     assert_eq!(file::access_for(&f, &me, &[]).unwrap() & (READ | WRITE | DELETE), READ | WRITE | DELETE);
+}
+
+/// The managed folder's protection (`C:\ProgramData\WinVPN-Managed`): any user may list and read it, nobody but
+/// SYSTEM and Administrators may change it, and what is created inside inherits the same.
+#[test]
+fn an_admins_users_read_directory_lets_users_read_and_administrators_change_it() {
+    let tmp = Scratch::new();
+    let dir = tmp.0.join("managed");
+    file::create_dir(&dir, Some(Protection::AdminsUsersRead)).unwrap();
+    let d = file::open_metadata(&dir, false).unwrap();
+    assert!(file::has_protection(&d, Protection::AdminsUsersRead, true).unwrap());
+    assert!(!file::has_protection(&d, Protection::Admins, true).unwrap());
+    assert!(!file::has_protection(&d, Protection::Shared, true).unwrap());
+    assert_eq!(file::info(&d).unwrap().protection, Some(Protection::AdminsUsersRead));
+    const LIST_TRAVERSE: u32 = 0x0001 | 0x0020; // FILE_LIST_DIRECTORY | FILE_TRAVERSE
+    const ADD: u32 = 0x0002 | 0x0004 | 0x0040; // add file, add subdirectory, delete child
+    let user = granted_to_another(&d, false);
+    assert_eq!(user & (READ | LIST_TRAVERSE), READ | LIST_TRAVERSE, "{user:#x}");
+    assert_eq!(user & (ADD | DELETE | WRITE_DAC | WRITE_OWNER), 0, "{user:#x}");
+    let admin = granted_to_another(&d, true);
+    assert_eq!(admin & (ADD | DELETE | WRITE_DAC | WRITE_OWNER), ADD | DELETE | WRITE_DAC | WRITE_OWNER, "{admin:#x}");
+    drop(d);
+    // The (non-admin) creator holds no ACE of its own: it may still read, and remove the empty folder through the
+    // scratch folder's delete-child right.
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    fs::remove_dir(&dir).unwrap();
 }
 
 /// What 2.1.1's updater left in its private folder: an elevated administrator other than the user can neither read

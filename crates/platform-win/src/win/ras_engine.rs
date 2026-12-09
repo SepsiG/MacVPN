@@ -1019,6 +1019,11 @@ impl HelperClient for RasHelper {
         self.service.dns_supported()
     }
 
+    /// The pre-logon connection runs in the service.
+    fn may_report_prelogon(&self) -> bool {
+        self.service.may_report_prelogon()
+    }
+
     /// Every kind's DNS is the service's (SSTP's lines and state are kept with its dial).
     fn dns_check(&self, id: &Uuid) -> Option<DnsState> {
         let (state, lines) = self.service.dns_check_lines(id);

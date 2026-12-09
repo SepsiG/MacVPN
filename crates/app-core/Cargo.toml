@@ -5,7 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-rust-version.workspace = true
+# notify 9 needs 1.91 (the pinned toolchain is newer).
+rust-version = "1.91"
 
 [lib]
 name = "macvpn_app_core"
@@ -16,6 +17,9 @@ workspace = true
 [dependencies]
 macvpn-core = { path = "../core", features = ["vault"] }
 macvpn-platform-api = { path = "../platform-api" }
+# The managed folder's watcher (`folder_watch`): FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on
+# Windows (the last two need no feature). 9.x: its Windows thread waits without a timeout (8.x woke every 100 ms).
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 uuid = { version = "1.26.1", features = ["v4"] }

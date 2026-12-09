@@ -166,6 +166,7 @@ impl DialState {
             ip,
             since,
             dns: None,
+            prelogon: None,
         })
     }
 

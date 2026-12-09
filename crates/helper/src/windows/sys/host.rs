@@ -3,12 +3,14 @@
 //! not in order), the install folder (`install_dir`: when others can change it, the service logs why and stops with
 //! an error), the pipe (`Endpoint::Service`: owner SYSTEM, the production DACL; a name taken by someone else is
 //! retried every 5 s), the recovery settings (`recovery`: restart after a failure; only logged when they cannot be
-//! set), the DNS manager (the stale NRPT rules of a crash or a reboot removed). Stop: every connection down, its DNS
-//! rules removed, the run directories removed.
+//! set), the DNS manager (the stale NRPT rules of a crash or a reboot removed), the managed folder and its admin-only
+//! `prelogon` folder (`prelogon_dir`). A session logon while a sign-in screen connection waits hands it to the user
+//! who signed in (`session::after_logon`). Stop: every connection down, its DNS rules removed, the run directories
+//! removed.
 
 use super::service_log::ServiceLog;
-use super::{RealHost, data_dir, dns, job, real_host, server, session};
-use crate::windows::service::Service;
+use super::{RealHost, data_dir, dns, job, managed_dir, prelogon_dir, real_host, server, session};
+use crate::windows::service::{PrelogonSource, Service};
 use crate::windows::{install_dir, recovery};
 use macvpn_core::service_proto::PIPE_NAME;
 use macvpn_winsys::pipe::{Endpoint, Listener};
@@ -19,6 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
+use windows_sys::Win32::System::RemoteDesktop::WTSSESSION_NOTIFICATION;
 use windows_sys::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
     SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
@@ -27,6 +30,8 @@ use windows_sys::Win32::System::Services::{
 };
 use windows_sys::core::PWSTR;
 
+/// `WTS_SESSION_LOGON` (winuser.h; in windows-sys only under `Win32_UI_WindowsAndMessaging`).
+const WTS_SESSION_LOGON: u32 = 5;
 /// `WTS_SESSION_LOGOFF` (winuser.h; in windows-sys only under `Win32_UI_WindowsAndMessaging`).
 const WTS_SESSION_LOGOFF: u32 = 6;
 /// The service's exit code when it cannot run at all (no job, not LocalSystem, an install folder others can change).
@@ -130,10 +135,21 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
         set_status(SERVICE_STOPPED, FAILED);
         return;
     }
+    // The managed folder (before any user can plant it); a folder that is not in order is only reported: the app
+    // ignores it by its own check, and the service never runs degraded for it.
+    if let Some(line) = managed_dir::log_line(&managed_dir::ensure()) {
+        log.line(&line);
+    }
+    // The pre-logon folder below it (admin-only, also for reading); one that is not in order lists nothing.
+    if let Some(line) = prelogon_dir::log_line(&prelogon_dir::ensure()) {
+        log.line(&line);
+    }
+    let prelogon =
+        prelogon_dir::FolderSource::service(log.clone()).ok().map(|s| Box::new(s) as Box<dyn PrelogonSource>);
     let _ = LOG.set(log.clone());
     set_recovery(&log);
     let manager = data.is_ok().then(|| Arc::new(dns::manager()));
-    let service = Arc::new(Service::new(real_host(data.clone(), &log, None, manager)));
+    let service = Arc::new(Service::new(real_host(data.clone(), &log, None, manager, prelogon)));
     // The DNS rules a crash or a reboot left behind (no connection runs yet).
     match service.reconcile_dns() {
         Ok(0) => {}
@@ -176,7 +192,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
     set_status(SERVICE_STOPPED, 0);
 }
 
-unsafe extern "system" fn handler(control: u32, event: u32, _data: *mut c_void, _ctx: *mut c_void) -> u32 {
+unsafe extern "system" fn handler(control: u32, event: u32, data: *mut c_void, _ctx: *mut c_void) -> u32 {
     match control {
         SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
             STOP.store(true, Ordering::SeqCst);
@@ -184,14 +200,27 @@ unsafe extern "system" fn handler(control: u32, event: u32, _data: *mut c_void, 
             NO_ERROR
         }
         SERVICE_CONTROL_SESSIONCHANGE => {
+            let log = || LOG.get().cloned().unwrap_or_else(ServiceLog::none);
             if event == WTS_SESSION_LOGOFF
                 && let Some(s) = SERVICE.get().cloned()
             {
-                let log = LOG.get().cloned().unwrap_or_else(ServiceLog::none);
+                let log = log();
                 // The handler must return at once: the sessions are looked at on a thread of their own.
                 let _ = std::thread::Builder::new()
                     .name("winvpn-logoff".into())
                     .spawn(move || session::after_logoff(&s, &log));
+            } else if event == WTS_SESSION_LOGON
+                && !data.is_null()
+                && let Some(s) = SERVICE.get().cloned().filter(|s| s.prelogon_waiting())
+            {
+                // SAFETY: for SERVICE_CONTROL_SESSIONCHANGE the SCM passes a WTSSESSION_NOTIFICATION, valid for
+                // the duration of the call; only its session id is copied.
+                let session = unsafe { (*data.cast::<WTSSESSION_NOTIFICATION>()).dwSessionId };
+                let log = log();
+                // Only while a sign-in screen connection waits for its user (no thread otherwise).
+                let _ = std::thread::Builder::new()
+                    .name("winvpn-logon".into())
+                    .spawn(move || session::after_logon(&s, session, &log));
             }
             NO_ERROR
         }

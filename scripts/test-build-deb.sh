@@ -120,6 +120,12 @@ for entry in \
   "-rwxr-xr-x ./usr/lib/NetworkManager/dispatcher.d/90-linvpn-route"; do
   check "baseline: $entry" grep -qxF -- "$entry" <<<"$BASELINE"
 done
+# The managed folder (managed folder spec, section 2): the package owns the empty /etc/linvpn/managed, root:root 0755
+# (every entry is root:root, checked by build-deb.sh's gate); administrators fill it.
+for entry in "drwxr-xr-x ./etc/" "drwxr-xr-x ./etc/linvpn/" "drwxr-xr-x ./etc/linvpn/managed/"; do
+  check "baseline: $entry" grep -qxF -- "$entry" <<<"$BASELINE"
+done
+check "baseline: nothing inside /etc/linvpn/managed" bash -c "! grep -qE ' \./etc/linvpn/managed/.' <<<\"\$1\"" _ "$BASELINE"
 check "baseline: 24 files" test "$(grep -c '^-' <<<"$BASELINE")" = 24
 check "baseline: nothing setuid, setgid or world-writable" bash -c "! grep -E '^.{3}[sS]|^.{6}[sS]|^.{8}w' <<<\"\$1\"" _ "$BASELINE"
 
@@ -133,6 +139,7 @@ check "installs the dispatcher script 0755 into NM's packaged folder" has "$S" '
 check "checks the packaged dispatcher script byte for byte" has "$S" 'cmp -s "$X/usr/lib/NetworkManager/dispatcher.d/90-linvpn-route" packaging/linux/nm-dispatcher/90-linvpn-route'
 check "the dispatcher script is executable in the repository (100755)" bash -c "git ls-files -s packaging/linux/nm-dispatcher/90-linvpn-route | grep -q '^100755 '"
 check "builds linvpn-logd and linvpn-xfrmd" has "$S" '--bin linvpn-install-update --bin linvpn-logd --bin linvpn-xfrmd'
+check "stages the empty managed folder 0755" has "$S" 'install -d -m 0755 "$ROOT/etc/linvpn/managed"'
 check "installs linvpn-logd 0755" has "$S" 'install -D -m 0755 "$LOGD" "$ROOT/usr/libexec/linvpn/linvpn-logd"'
 check "installs linvpn-xfrmd 0755" has "$S" 'install -D -m 0755 "$XFRMD" "$ROOT/usr/libexec/linvpn/linvpn-xfrmd"'
 for unit in linvpn-logd.socket linvpn-logd@.service linvpn-xfrmd.socket linvpn-xfrmd@.service; do

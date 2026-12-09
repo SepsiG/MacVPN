@@ -341,6 +341,7 @@ impl HelperClient for Engine {
                 ip: r.ip,
                 since: Some(r.since),
                 dns: self.helper.dns.state(&r.id),
+                prelogon: None,
             })
             .collect())
     }

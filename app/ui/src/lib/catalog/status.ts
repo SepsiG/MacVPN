@@ -26,6 +26,8 @@ export function statusOf(sub: Pick<SubscriptionView, 'status'>): StatusLine {
       return { text: tr('Team key changed'), severity: 'error' };
     case 'failed':
       return { text: tr('Refresh failed'), severity: 'error' };
+    case 'sourceNotUsable':
+      return { text: tr('Not usable on this computer'), severity: 'warn' };
     default:
       return { text: tr('Not checked yet'), severity: 'muted' };
   }
@@ -56,6 +58,7 @@ export function refreshLine(result: RefreshView): StatusLine {
     case 'unchanged':
       return { text: tr('No new version.'), severity: 'ok' };
     case 'locked':
+    case 'sourceNotUsable':
       return { text: result.error ?? tr('Refresh failed'), severity: 'warn' };
     default:
       return { text: result.error ?? tr('Refresh failed'), severity: 'error' };
@@ -89,6 +92,41 @@ export function activeRows(rows: readonly Row[], catalogId: string): Row[] {
 /// The catalog a folder belongs to (`teamFolders`), or null for the user's own.
 export function teamOf(teamFolders: Record<string, string> | undefined, folderId: string | null): string | null {
   return (folderId !== null && teamFolders?.[folderId]) || null;
+}
+
+/// The managed folder's catalog id (`macvpn_core::managed::MANAGED_CATALOG_ID`): its connections and its root folder
+/// say "Managed", not "Team".
+export const MANAGED_CATALOG_ID = '6D616E61-6765-4466-9F6C-646572000001';
+
+/// A folder of the managed folder's catalog (its root folder; the backend already shows it under its localized
+/// label).
+export function isManagedFolder(teamFolders: Record<string, string> | undefined, folderId: string | null): boolean {
+  return teamOf(teamFolders, folderId) === MANAGED_CATALOG_ID;
+}
+
+/// The badge's label: Managed for the managed folder's rows and root folder, Team for a team catalog's.
+export function badgeLabel(managed: boolean | undefined): string {
+  return managed ? tr('Managed') : tr('Team');
+}
+
+/// The badge's tooltip: who manages it (a team catalog without a name: none).
+export function badgeTitle(name: string | null, managed: boolean | undefined): string | undefined {
+  if (managed) return tr('Managed by your organisation');
+  return name ? tr('Managed by the team catalog “%@”', name) : undefined;
+}
+
+/// A row removed from its catalog (or the managed folder) while up.
+export function removalText(managed: boolean | undefined): string {
+  return managed
+    ? tr('Removed from the managed folder — disappears after you disconnect')
+    : tr('Removed from the team catalog — disappears after you disconnect');
+}
+
+/// A native connection its catalog (or the managed folder) changed: its profile needs a reinstall.
+export function outdatedText(managed: boolean | undefined): string {
+  return managed
+    ? tr('The managed folder changed this connection: reinstall its profile')
+    : tr('The team catalog changed this connection: reinstall its profile');
 }
 
 /// A catalog's root folder (named after the catalog): a team folder whose parent is not one. It carries the badge.

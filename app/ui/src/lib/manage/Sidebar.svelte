@@ -13,6 +13,8 @@
   import { backupApi } from '../vault/backupApi';
   import { popover } from '../popover';
   import { searchTree, step } from './search';
+  import TypeIcon from '../TypeIcon.svelte';
+  import { navigationItems, prelogonShown } from '../prelogon';
 
   let {
     rows,
@@ -40,6 +42,7 @@
     publicationCount = 0,
     onpublishing = () => {},
     query = $bindable(''),
+    prelogon = null,
   }: {
     rows: Row[];
     /// The folder tree over `rows` (an older view model has none: the rows at the top level).
@@ -76,7 +79,12 @@
     onpublishing?: () => void;
     /// The search field's text ('': the whole tree).
     query?: string;
+    /// WinVPN's pre-logon connection: its own row above the tree (never in a folder, never dragged).
+    prelogon?: Row | null;
   } = $props();
+
+  /// The pre-logon row while the search is empty or matches its name or type label.
+  const shownPrelogon = $derived(prelogon && prelogonShown(prelogon, query) ? prelogon : null);
 
   let menuOpen = $state(false);
   let newButton: HTMLButtonElement | undefined = $state();
@@ -87,9 +95,11 @@
 
   let searchField: HTMLInputElement | undefined = $state();
   const filtered = $derived(searchTree(shownTree, rows, query));
+  /// What Up / Down / Return move through while searching: the shown pre-logon row, then the tree's results.
+  const results = $derived(filtered ? navigationItems(filtered.items, shownPrelogon) : null);
   /// The result Up / Down moved to; the first result until then (or once it is gone).
   let picked = $state<string | null>(null);
-  const active = $derived(filtered ? (picked !== null && filtered.items.includes(picked) ? picked : (filtered.items[0] ?? null)) : null);
+  const active = $derived(results ? (picked !== null && results.includes(picked) ? picked : (results[0] ?? null)) : null);
 
   function clearSearch() {
     query = '';
@@ -99,7 +109,7 @@
   function searchKey(event: KeyboardEvent) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (filtered) picked = step(filtered.items, active, event.key === 'ArrowDown' ? 1 : -1);
+      if (results) picked = step(results, active, event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
       if (active) onselect(active);
@@ -226,7 +236,21 @@
   </div>
   {#if foldersNote}<p class="folders-note" role="note">{foldersNote}</p>{/if}
   <div class="list" id="connection-tree">
-    {#if filtered && filtered.tree.length === 0}
+    {#if shownPrelogon}
+      {@const prelogon = shownPrelogon}
+      <button
+        class="row prelogon"
+        class:selected={selected === prelogon.id}
+        class:active={active === prelogon.id}
+        onclick={() => onselect(prelogon.id)}>
+        <TypeIcon kind="openvpn" state={prelogon.state} size="sm" />
+        <span class="text">
+          <span class="name"><span class="label">{prelogon.name}</span></span>
+          <span class="type">{prelogon.typeLabel}</span>
+        </span>
+      </button>
+    {/if}
+    {#if filtered && filtered.tree.length === 0 && !shownPrelogon}
       <div class="no-match" role="status">
         <p>{tr('No connections match “%@”', query.trim())}</p>
         <button class="clear-search" onclick={() => { clearSearch(); searchField?.focus(); }}>{tr('Clear Search')}</button>
@@ -437,6 +461,26 @@
     font-weight: 500;
   }
   .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* WinVPN's pre-logon row: the tree's item row (FolderTree.svelte), above the tree. */
+  .row.prelogon {
+    box-sizing: border-box;
+  }
+  /* The search result Up / Down moved to (as the tree's, FolderTree.svelte). */
+  .row.prelogon.active:not(.selected) {
+    background: var(--accent-soft);
+    outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    outline-offset: -1px;
+  }
+  .row.prelogon.active.selected {
+    outline-color: var(--focus-border);
+  }
+  .type {
+    font-size: var(--text-sm);
+    color: var(--secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

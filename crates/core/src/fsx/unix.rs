@@ -184,6 +184,10 @@ pub(super) fn is_separator(c: char) -> bool {
     c == '/'
 }
 
+pub(super) fn is_device_path(_path: &str) -> bool {
+    false
+}
+
 pub(super) fn names_a_stream(_path: &Path) -> bool {
     false
 }
@@ -207,4 +211,56 @@ pub(super) fn canonicalize_reference(_base: &Path, joined: &Path) -> io::Result<
 
 pub(super) fn is_outside_base(_e: &io::Error) -> bool {
     false
+}
+
+/// See [`super::admin_only_below`].
+#[cfg(feature = "vault")]
+pub(super) fn admin_only_below(_root: &Path, path: &Path) -> io::Result<bool> {
+    if !path.is_absolute() {
+        return Ok(false);
+    }
+    let mut chain = Vec::new();
+    let mut current = PathBuf::new();
+    for part in path.components() {
+        current.push(part);
+        let md = fs::symlink_metadata(&current)?;
+        if has_allow_acl(&current)? {
+            return Ok(false);
+        }
+        chain.push(super::ChainLink {
+            uid: md.uid(),
+            gid: md.gid(),
+            mode: md.mode(),
+            symlink: md.file_type().is_symlink(),
+        });
+    }
+    Ok(super::chain_is_admin_only(&chain))
+}
+
+/// See [`super::opened_admin_only`].
+#[cfg(feature = "vault")]
+pub(super) fn opened_admin_only(meta: &fs::Metadata) -> bool {
+    meta.uid() == 0 && meta.mode() & 0o022 == 0
+}
+
+/// See [`super::has_allow_acl`].
+#[cfg(all(feature = "vault", target_os = "macos"))]
+pub(super) fn has_allow_acl(path: &Path) -> io::Result<bool> {
+    use exacl::{AclOption, Perm, getfacl};
+    const WRITE_CLASS: Perm = Perm::WRITE
+        .union(Perm::APPEND)
+        .union(Perm::DELETE)
+        .union(Perm::DELETE_CHILD)
+        .union(Perm::WRITESECURITY)
+        .union(Perm::CHOWN)
+        .union(Perm::WRITEATTR)
+        .union(Perm::WRITEEXTATTR);
+    let entries = getfacl(path, AclOption::SYMLINK_ACL).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(entries.iter().any(|e| e.allow && e.perms.intersects(WRITE_CLASS)))
+}
+
+/// See [`super::has_allow_acl`]: a Linux ACL shows in the group bits, which the chain rule checks.
+#[cfg(all(feature = "vault", not(target_os = "macos")))]
+pub(super) fn has_allow_acl(_path: &Path) -> io::Result<bool> {
+    Ok(false)
 }

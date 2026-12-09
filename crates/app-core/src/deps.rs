@@ -11,7 +11,8 @@ use macvpn_core::system_otp::SystemOTPStore;
 use macvpn_core::vault::{DeleteMode, FolderColor, FolderNode, SystemItem};
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -304,6 +305,14 @@ impl SystemOTPPersistence for SystemOTPStore {
 /// The wall clock (Swift `Date()`), injectable for tests.
 pub trait Clock: Send + Sync {
     fn now(&self) -> Date;
+
+    /// Time on a clock that never goes back (unlike [`Self::now`], which a time sync may set back or forward),
+    /// since a fixed but unspecified point: only differences of two readings mean anything. Default: the process's
+    /// [`Instant`].
+    fn monotonic(&self) -> Duration {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -317,25 +326,43 @@ impl Clock for SystemClock {
 
 /// A clock that only moves when told to.
 #[derive(Debug)]
-pub struct ManualClock(Mutex<Date>);
+pub struct ManualClock(Mutex<ManualTime>);
+
+/// [`ManualClock`]'s wall time and its monotonic time.
+#[derive(Debug, Clone, Copy)]
+struct ManualTime {
+    now: Date,
+    monotonic: Duration,
+}
 
 impl ManualClock {
     pub fn new(now: Date) -> Self {
-        ManualClock(Mutex::new(now))
+        ManualClock(Mutex::new(ManualTime { now, monotonic: Duration::ZERO }))
     }
 
+    fn time(&self) -> std::sync::MutexGuard<'_, ManualTime> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets the wall time only (a time sync): the monotonic time does not move.
     pub fn set(&self, now: Date) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = now;
+        self.time().now = now;
     }
 
+    /// Time passes: the wall time and (for a positive `seconds`) the monotonic time move on.
     pub fn advance(&self, seconds: f64) {
-        let mut d = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        *d = d.adding(seconds);
+        let mut t = self.time();
+        t.now = t.now.adding(seconds);
+        t.monotonic += Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO);
     }
 }
 
 impl Clock for ManualClock {
     fn now(&self) -> Date {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.time().now
+    }
+
+    fn monotonic(&self) -> Duration {
+        self.time().monotonic
     }
 }

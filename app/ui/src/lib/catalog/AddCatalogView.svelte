@@ -60,6 +60,18 @@
           <p class="parsed-title">{tr('Subscription string read')}</p>
           <div class="form-row"><span>{tr('Source')}</span><span class="value">{form.parsed.source}</span></div>
           <div class="form-row"><span>{tr('Publisher fingerprint')}</span><span class="value mono">{form.parsed.fingerprint}</span></div>
+          {#if form.parsed.foreignFile}
+            <p class="hint foreign-file">
+              {tr('This subscription points to a file on another kind of computer. Choose the catalog file on this computer.')}
+            </p>
+            <div class="form-row">
+              <span>{tr('File')}</span>
+              <div class="file">
+                <span class="file-name" class:none={!form.fileName}>{form.fileName ?? tr('No file chosen')}</span>
+                <button class="choose-file" onclick={onchoosefile}>{tr('Choose File…')}</button>
+              </div>
+            </div>
+          {/if}
           <p class="hint">{tr('The team key was checked and stays hidden.')}</p>
           <button class="clear-paste" onclick={onclearpaste}>{tr('Enter the fields instead')}</button>
         </div>

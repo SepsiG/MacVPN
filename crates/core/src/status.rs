@@ -66,6 +66,9 @@ pub struct RootStatus {
     /// Root layer 15 (macOS): the DNS state; absent (older root layers, other platforms) or an unknown value:
     /// `None`.
     pub dns: Option<DnsState>,
+    /// WinVPN service version 3: the pre-logon connection's display name (a connection started on the Windows
+    /// sign-in screen and handed to the signed-in user). `None` for every other connection and platform.
+    pub prelogon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +115,7 @@ impl RootStatus {
             ip: optional_string("ip")?,
             since,
             dns: obj.get("dns").and_then(Value::as_str).and_then(DnsState::from_raw),
+            prelogon: obj.get("prelogon").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string),
         })
     }
 }

@@ -35,11 +35,24 @@ const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
 const ERROR_PATH_NOT_FOUND: i32 = 3;
 const ERROR_NOT_READY: i32 = 21;
+/// The network path cannot be found (the server is off or not on this network).
+const ERROR_REM_NOT_LIST: i32 = 51;
 const ERROR_BAD_NETPATH: i32 = 53;
+const ERROR_NETWORK_BUSY: i32 = 54;
+/// The network resource is no longer available.
+const ERROR_DEV_NOT_EXIST: i32 = 55;
+const ERROR_UNEXP_NET_ERR: i32 = 59;
 const ERROR_NETNAME_DELETED: i32 = 64;
 const ERROR_BAD_NET_NAME: i32 = 67;
 const ERROR_SEM_TIMEOUT: i32 = 121;
+/// A remembered connection (a mapped drive letter) that is not connected now.
+const ERROR_CONNECTION_UNAVAIL: i32 = 1201;
+const ERROR_NO_NETWORK: i32 = 1222;
+const ERROR_CONNECTION_REFUSED: i32 = 1225;
 const ERROR_NETWORK_UNREACHABLE: i32 = 1231;
+const ERROR_HOST_UNREACHABLE: i32 = 1232;
+/// The network connection (of a drive letter) does not exist.
+const ERROR_NOT_CONNECTED: i32 = 2250;
 
 fn protection(access: Access) -> Protection {
     match access {
@@ -265,11 +278,20 @@ pub(super) fn is_unavailable(e: &io::Error) -> bool {
             ERROR_FILE_NOT_FOUND
                 | ERROR_PATH_NOT_FOUND
                 | ERROR_NOT_READY
+                | ERROR_REM_NOT_LIST
                 | ERROR_BAD_NETPATH
+                | ERROR_NETWORK_BUSY
+                | ERROR_DEV_NOT_EXIST
+                | ERROR_UNEXP_NET_ERR
                 | ERROR_NETNAME_DELETED
                 | ERROR_BAD_NET_NAME
                 | ERROR_SEM_TIMEOUT
+                | ERROR_CONNECTION_UNAVAIL
+                | ERROR_NO_NETWORK
+                | ERROR_CONNECTION_REFUSED
                 | ERROR_NETWORK_UNREACHABLE
+                | ERROR_HOST_UNREACHABLE
+                | ERROR_NOT_CONNECTED
         )
     ) || e.raw_os_error().is_some_and(wfile::is_cloud_unavailable)
 }
@@ -280,6 +302,11 @@ pub(super) fn is_symlink_refused(e: &io::Error) -> bool {
 
 pub(super) fn is_separator(c: char) -> bool {
     c == '/' || c == '\\'
+}
+
+pub(super) fn is_device_path(path: &str) -> bool {
+    let normalized = path.replace('/', "\\");
+    [r"\\?\", r"\\.\", r"\??\"].iter().any(|prefix| normalized.starts_with(prefix))
 }
 
 /// A `Normal` component with a `:` (the drive is a `Prefix` component, so `C:\x` is not a stream).
@@ -372,6 +399,27 @@ pub(super) fn canonicalize_reference(base: &Path, joined: &Path) -> io::Result<P
         }
     }
     fs::canonicalize(&path)
+}
+
+/// See [`super::admin_only_below`].
+#[cfg(feature = "vault")]
+pub(super) fn admin_only_below(root: &Path, path: &Path) -> io::Result<bool> {
+    macvpn_winsys::acl_check::is_admin_only_below(
+        &super::without_verbatim_disk(root),
+        &super::without_verbatim_disk(path),
+    )
+}
+
+/// See [`super::opened_admin_only`]: the path check opened its own handle.
+#[cfg(feature = "vault")]
+pub(super) fn opened_admin_only(_meta: &fs::Metadata) -> bool {
+    true
+}
+
+/// See [`super::has_allow_acl`]: the ACL is part of [`admin_only_below`].
+#[cfg(feature = "vault")]
+pub(super) fn has_allow_acl(_path: &Path) -> io::Result<bool> {
+    Ok(false)
 }
 
 #[cfg(test)]

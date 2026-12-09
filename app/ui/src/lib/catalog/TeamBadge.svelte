@@ -1,12 +1,13 @@
 <script lang="ts">
   // The "Team" badge (spec 6): on a team catalog's root folder and on each of its connections, in the menu and in the
-  // Connections window. The catalog's name is its tooltip.
-  import { tr } from '../l10n.svelte';
+  // Connections window. The catalog's name is its tooltip. The managed folder's rows and root folder say "Managed"
+  // ("Managed by your organisation" as the tooltip).
+  import { badgeLabel, badgeTitle } from './status';
 
-  let { name = null }: { name?: string | null } = $props();
+  let { name = null, managed = false }: { name?: string | null; managed?: boolean } = $props();
 </script>
 
-<span class="team-badge" title={name ? tr('Managed by the team catalog “%@”', name) : undefined}>{tr('Team')}</span>
+<span class="team-badge" title={badgeTitle(name, managed)}>{badgeLabel(managed)}</span>
 
 <style>
   .team-badge {

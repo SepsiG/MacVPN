@@ -13,13 +13,14 @@ Amiről ez az útmutató nem ír, az ugyanúgy működik, mint a MacVPN-ben: a s
 1. [Telepítés](#1-telepítés) ([Követelmények](#11-követelmények), [A csomag telepítése](#12-a-csomag-telepítése), [A NetworkManager és a VPN-bővítményei](#13-a-networkmanager-és-a-vpn-bővítményei), [Hol tárolja a LinVPN az adataidat](#14-hol-tárolja-a-linvpn-az-adataidat))
 2. [Az ikon, a panel és a Rendszerállapot](#2-az-ikon-a-panel-és-a-rendszerállapot) ([Indítás bejelentkezéskor](#21-indítás-bejelentkezéskor), [Megjelenés](#22-megjelenés), [Értesítések](#23-értesítések), [Hiányzó VPN-bővítmények](#24-hiányzó-vpn-bővítmények))
 3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként) ([OpenVPN](#31-openvpn), [WireGuard](#32-wireguard), [IKEv2](#33-ikev2-strongswan), [L2TP/IPsec és Cisco IPsec](#34-l2tpipsec-és-cisco-ipsec), [Rendszer VPN-ek](#35-rendszer-vpn-ek-a-saját-networkmanager-vpn-jeid), [SSTP](#36-sstp), [„Linuxon nem támogatott”](#37-linuxon-nem-támogatott))
-4. [Import és export](#4-import-és-export) ([Fájlok megnyitása a Fájlokból](#41-fájlok-megnyitása-a-fájlokból))
+4. [Import és export](#4-import-és-export) ([Fájlok megnyitása a Fájlokból](#41-fájlok-megnyitása-a-fájlokból), [Csapatkatalógusok](#42-csapatkatalógusok))
 5. [Csatlakozás](#5-csatlakozás) ([MFA](#51-többlépcsős-hitelesítés-mfa), [Hitelesítő adatok](#52-hitelesítő-adatok-bekérése-csatlakozáskor), [Párosított appok](#53-párosított-appok-vezérlő-api), [Automatikus újracsatlakozás](#54-automatikus-újracsatlakozás), [DNS](#55-dns-csatlakozás-közben), [Kilépés és kijelentkezés](#56-kilépés-kijelentkezés-és-alvás))
 6. [Debug mód és a napló](#6-debug-mód-és-a-napló)
 7. [Hibaelhárítás](#7-hibaelhárítás)
 8. [Frissítés](#8-frissítés)
 9. [A LinVPN eltávolítása](#9-a-linvpn-eltávolítása)
 10. [Biztonsági megjegyzések](#10-biztonsági-megjegyzések)
+11. [Felügyelt konfigurációk (rendszergazdáknak)](#11-felügyelt-konfigurációk-rendszergazdáknak) ([Ansible](#113-ansible))
 
 ---
 
@@ -256,6 +257,15 @@ Kattints duplán egy `.ovpn` vagy `.sstp` fájlra a Fájlokban (vagy egy másik 
 - **A `.conf` fájlokat nem veszi át:** Linuxon ezek egyszerű szövegfájlok, és ha a LinVPN igényt tartana rájuk, minden szövegfájlhoz felajánlaná magát. A WireGuard és a strongSwan `.conf` fájljait a Kapcsolatok ablakból importáld. A mentéseket (`.macvpnbackup`) a **Visszaállítás biztonsági mentésből…** állítja vissza.
 - **A letöltött fájlokra előbb rákérdez.** A böngészők megjelölik a letöltött fájlokat (a `user.xdg.origin.url` attribútummal). Az ilyen fájlt a LinVPN csak akkor importálja, ha megerősíted (**Importálod a letöltött fájlt?**); a jelölést csak olvassa, sosem törli.
 
+### 4.2 Csapatkatalógusok
+
+A csapatkatalógusok úgy működnek, mint a MacVPN-ben (lásd [a MacVPN útmutatóját](user-guide.hu.md#16-csapatkatalógusok)). Ami Linuxon más:
+
+- **HTTPS-források:** a LinVPN a rendszer `/usr/bin/curl` programjával tölti le őket (a csomag függ a `curl`-tól), és a rendszer CA-tárával (`/etc/ssl/certs`) ellenőrzi őket. Ha a katalógusszerver tanúsítványát a cég saját CA-ja adta ki, egy rendszergazda vegye fel ezt a CA-t a rendszer tárába (például `.crt` fájlként másolja a `/usr/local/share/ca-certificates/` mappába, és futtassa: `sudo update-ca-certificates`). Proxy nem támogatott, ahogy a MacVPN-ben sem.
+- **A fájlforrásnak csatolt mappában kell lennie.** A LinVPN az útvonalán keresztül olvassa a katalógusfájlt. A Fájlokban (GNOME Fájlok) megnyitott megosztás a `/run/user/<felhasználói azonosítód>/gvfs/…` alá kerül: ez az útvonal felhasználónként más, és csak addig létezik, amíg be vagy jelentkezve és a megosztás nyitva van, ezért csapatforrásnak rossz választás. Inkább olyan rendszerszintű csatolást használj, amelynek minden gépen ugyanaz az útvonala, például `/mnt/team` az `/etc/fstab`-bal vagy autofs-szel (ezt egy rendszergazda állítja be), vagy HTTPS-forrást.
+- **Nem csatolt megosztás.** Ha a fájlválasztó fájl helyett egy megosztás helyét adja vissza (olyan megosztást, amelyet a Fájlok mutat, de az alkalmazásoknak nem csatolt), a LinVPN ezt írja: **Előbb csatold a megosztást (nyisd meg a Fájlokban), aztán a csatolt mappából válaszd ki a fájlt.**
+- A fájlforrás egy útvonal ezen a számítógépen. Windowson készült biztonsági mentés visszaállítása után a feliratkozásnál **Ezen a számítógépen nem használható** áll: kattints a **Fájl kiválasztása…** gombra, és válaszd ki újra a fájlt (lásd [a MacVPN útmutatóját](user-guide.hu.md#161-feliratkozás-egy-katalógusra)). Egy maces útvonal (például `/Volumes/Team/…`) Linuxon is érvényes, ezért a Macen készült mentés megtartja, és a feliratkozásnál **A forrás nem érhető el** áll: változtasd meg a **Forrás szerkesztése…** gombbal.
+
 ---
 
 ## 5. Csatlakozás
@@ -400,3 +410,68 @@ A `$XDG_RUNTIME_DIR/linvpn` mappát a rendszer kijelentkezéskor kiüríti. A **
 - **A vezérlő API** csak egy socketen figyel a privát futási mappádban; csak a felhasználói fiókod programjai érik el, és csak azután, hogy párosítottad őket.
 - **Az értesítések és az ablakcímek** sosem mutatnak jelszót, kulcsot vagy tokent.
 - További részletek a [MacVPN útmutatójának biztonsági megjegyzéseiben](user-guide.hu.md#10-biztonsági-megjegyzések), amelyek a macOS-es root rétegről szólók kivételével a LinVPN-re is érvényesek.
+
+## 11. Felügyelt konfigurációk (rendszergazdáknak)
+
+A **felügyelt konfigurációkkal** a rendszergazda a már megszokott eszközeivel juttat el VPN-konfigurációkat a gépekre (Ansible, Puppet, Salt, csomag, szkript). A rendszergazda `.ovpn`, `.conf` vagy `.sstp` fájlokat másol egy olyan mappába, amelyet csak a root írhat. A LinVPN ezeket magától beolvassa egy csak olvasható **Felügyelt** mappába, követi a fájlok változásait, és törli a kapcsolatokat, ha a fájlok eltűnnek. Úgy működik, mint a MacVPN-ben (lásd [a MacVPN útmutatóját](user-guide.hu.md#17-felügyelt-konfigurációk-rendszergazdáknak)); ez a rész a linuxos részleteket írja le. Nincs aláírás és nincs kulcs: a bizalom abból ered, hogy ki írhatja a mappát.
+
+### 11.1 A mappa
+
+A mappa: `/etc/linvpn/managed/`. A csomag hozza létre üresen, `root:root` tulajdonnal, `0755` móddal; a csomag eltávolításakor csak akkor törlődik, ha üres.
+
+- **A közvetlenül a mappában lévő fájlok** a gép minden felhasználójának szólnak.
+- **Az `/etc/linvpn/managed/<felhasználó>/` mappában lévő fájlok** csak az adott felhasználónak. A `<felhasználó>` a bejelentkezési név, **pontosan** (a kis- és nagybetű számít). Ide kerül a személyes klienstanúsítványt tartalmazó konfiguráció. Minden felhasználó LinVPN-je csak a közös fájlokat és a saját almappáját olvassa; a többi felhasználó almappáját figyelmen kívül hagyja.
+- Csak a `.ovpn`, `.conf` vagy `.sstp` végű fájlokat olvassa (a kis- és nagybetű mindegy), a típust (OpenVPN, WireGuard, strongSwan, SSTP) pedig úgy ismeri fel, mint importáláskor. Más fájlokat (`ca.crt`, kulcsok, jegyzetek) önmagukban sosem olvas be; a rejtett fájlokat (`.` kezdetű név), a szimbolikus linkeket és a mélyebb almappákat kihagyja.
+- A konfiguráció által hivatkozott fájlokat (`ca ca.crt`, `cert`, `key`, …) **ugyanabból a mappából** olvassa, és beépíti a konfigurációba, ahogy importáláskor. Ezekre is ugyanaz a bizalmi szabály vonatkozik.
+- Egy fájl legfeljebb **1 MB** lehet, és UTF-8 szövegnek kell lennie.
+- Minden fájlból egy kapcsolat lesz, a fájl kiterjesztés nélküli nevével (`Office.ovpn` → „Office”).
+
+### 11.2 Ki írhatja a mappát: a bizalmi szabály
+
+A LinVPN csak olyan mappát és fájlt olvas be, amelyet a rooton kívül senki nem írhatott. Az útvonal **minden eleme** a `/`-től a fájlig **a root tulajdonában** legyen, a csoport és a többiek **ne írhassák**, és **ne legyen szimbolikus link**. A POSIX ACL a csoportbitekben látszik, ezért az írási jogot adó ACL-bejegyzés is kizáró ok; a csak olvasást adó bejegyzés (`setfacl -m u:<felhasználó>:rX`) megfelel. A konfigurációból hivatkozott fájlokat ugyanígy ellenőrzi.
+
+A szabálynak meg nem felelő mappát **egészében kihagyja**: semmit nem importál belőle, és a korábban belőle létrejött kapcsolatok **változatlanul megmaradnak**. A **Felügyelt konfigurációk** kártyán ilyenkor **Állapot: Kihagyva: nem biztonságos jogosultságok** áll, a hibalista pedig megnevezi a mappát: **managed: Kihagyva: nem csak rendszergazda módosíthatja**. A felhasználó saját almappájánál ugyanez a jelzés; a közös fájlok ilyenkor is szinkronizálódnak, és a felhasználó meglévő felügyelt kapcsolatai megmaradnak. Egy szabálynak meg nem felelő fájlt kihagy és felsorol, a kapcsolata megmarad.
+
+A felhasználóknak viszont **olvasniuk** kell tudniuk a fájlokat, mert a LinVPN a felhasználó nevében fut. A közös fájlok legyenek `root:root 0644` jogúak. A felhasználói almappa legyen `root:<felhasználó> 0750`, a benne lévő fájlok `root:<felhasználó> 0640`, ahol a `<felhasználó>` csoport a felhasználó saját csoportja (az Ubuntu és a Debian minden felhasználónak létrehoz egyet), így más felhasználó nem olvashatja a privát kulcsot. Ha nincs ilyen csoport, adj a felhasználónak csak olvasási ACL-bejegyzést.
+
+### 11.3 Ansible
+
+```yaml
+- name: VPN-konfiguráció minden felhasználónak
+  ansible.builtin.copy:
+    src: vpn/Office.ovpn
+    dest: /etc/linvpn/managed/Office.ovpn
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: A felhasználó saját felügyelt mappája
+  ansible.builtin.file:
+    path: "/etc/linvpn/managed/{{ vpn_user }}"
+    state: directory
+    owner: root
+    group: "{{ vpn_user }}"
+    mode: "0750"
+
+- name: A felhasználó saját VPN-konfigurációja
+  ansible.builtin.copy:
+    src: "vpn/{{ vpn_user }}.ovpn"
+    dest: "/etc/linvpn/managed/{{ vpn_user }}/Company.ovpn"
+    owner: root
+    group: "{{ vpn_user }}"
+    mode: "0640"
+```
+
+`become: true` mellett futtasd. A `vpn_user` a felhasználó bejelentkezési neve (gép- vagy csoportváltozó). Egy konfiguráció visszavonásához használd a fájlon a `state: absent` beállítást; az összes visszavonásához ürítsd ki a mappát.
+
+### 11.4 Amit a felhasználók látnak, változások és hibák
+
+Minden úgy működik, mint a MacVPN-ben (a MacVPN útmutatójának [17.5](user-guide.hu.md#175-amit-a-felhasználók-látnak) és [17.6](user-guide.hu.md#176-változások-törlések-és-hibák) része), a LinVPN paneljén és Kapcsolatok ablakában:
+
+- A felügyelt kapcsolatok egy legfelső szintű **Felügyelt** mappában vannak, mindegyik **Felügyelt** jelvénnyel, és **csak olvashatók** (**A szervezeted kezeli**). A felhasználó csatlakozhat, kitűzheti és sorba rendezheti őket, saját színt adhat nekik, és használhatja a **Másolat saját kapcsolatként…** parancsot.
+- **A jelszót az első csatlakozáskor kéri.** Az `auth-user-pass <fájl>` és az `askpass <fájl>` sorból kimarad a fájlnév, és a fájlt nem olvassa be; a **Mentés a széfbe** a felhasználó széfjébe menti a választ.
+- **A `management` sorokat** importáláskor megjegyzéssé alakítja.
+- **A Felügyelt konfigurációk kártya:** Kapcsolatok ablak → **Csapatkatalógusok** → **Felügyelt konfigurációk**, a **Mappa**, a **Saját mappa**, az **Állapot**, a **Legutóbbi szinkronizálás**, a **Kapcsolatok** sorral, a hibalistával és a **Szinkronizálás most** gombbal.
+- **Mikor olvassa be a LinVPN a mappát:** induláskor, a mappa és a felhasználó almappájának fájlrendszer-eseményeire (inotify; a 2 másodpercen belüli változások egynek számítanak), ébredéskor, biztonsági mentés visszaállítása után, nyelvváltáskor és a **Szinkronizálás most** gombra; időközönkénti lekérdezéssel soha. Zárolt széf mellett a szinkronizálás a feloldás után azonnal lefut.
+- **Módosított fájl:** a kapcsolata frissül (a felépült kapcsolat a következő csatlakozásig a régi beállításokkal fut). **Törölt fájl:** a kapcsolata törlődik; ha fel van építve, ez áll mellette: **Törölve a felügyelt mappából — a bontás után eltűnik**, és a bontás után törlődik. **Üres mappa:** minden felügyelt kapcsolat törlődik. **Hibás fájl** (tiltott direktíva, hiányzó hivatkozott fájl, ismeretlen típus, 1 MB-nál nagyobb, nem UTF-8): a kártyán **fájl: ok** formában jelenik meg, a többi fájl ettől még szinkronizálódik, a kapcsolata pedig változatlan marad.
+- **A fájlokat egyenként cseréld vagy frissítsd; a mappát ne töröld és hozd létre újra.** Ha a mappa akár csak egy pillanatra is hiányzik, minden felügyelt kapcsolat törlődik, a mentett jelszavával együtt.

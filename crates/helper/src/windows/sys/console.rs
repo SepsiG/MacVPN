@@ -1,5 +1,6 @@
 //! `mvpn console --pipe \\.\pipe\WinVPN-test-<…> --data <dir> [--fake-engine | --fake-openvpn] [--existing-data]
-//! [--wireguard-dll <absolute path>] [--wireguard-updates <absolute dir>] [--wireguard-floor <version>]`: the service's
+//! [--wireguard-dll <absolute path>] [--wireguard-updates <absolute dir>] [--wireguard-floor <version>]
+//! [--prelogon-dir <absolute dir>]`: the service's
 //! server as the current (non-SYSTEM) user, for the tests. Debug builds only (`sys/mod.rs` compiles this module only
 //! with `debug_assertions`; the MSI's gate checks the release binary has no `console`). The pipe is
 //! `Endpoint::ServiceForTests` (owned by this user, never by SYSTEM: winsys refuses it in a LocalSystem process, and
@@ -11,14 +12,16 @@
 //! (still only the pinned bytes) instead of the one next to the exe, without the service's admin-only folder check.
 //! wireguard-nt updates never go online here: `--wireguard-updates <dir>` serves the listing and zips from `dir`
 //! (`fetch::Fixtures`), without it every download fails; `--wireguard-floor <version>` replaces the bundled pin's
-//! version as the one a download must be above (the real 1.1 DLL then stands for a newer one).
+//! version as the one a download must be above (the real 1.1 DLL then stands for a newer one). `--prelogon-dir`
+//! serves the pre-logon requests over `dir` (owned by this user, checked as the service checks its folder) with
+//! this user as the pre-logon caller, in place of SYSTEM (the test seam of the pre-logon spec, section 6).
 
 use super::detect::Ready;
 use super::fetch::{Fetcher, Fixtures, Offline};
 use super::openvpn::OpenVpnEngine;
 use super::service_log::ServiceLog;
-use super::{data_dir, job, real_host, server};
-use crate::windows::service::{Engine, EngineState, Service, UpRequest};
+use super::{data_dir, job, prelogon_dir, real_host, server};
+use crate::windows::service::{Engine, EngineState, PrelogonSource, Service, UpRequest};
 use crate::windows::wg_update::NtVersion;
 use macvpn_winsys::file::Protection;
 use macvpn_winsys::pipe::{Endpoint, Listener};
@@ -40,6 +43,7 @@ struct Options {
     wireguard_dll: Option<PathBuf>,
     wireguard_updates: Option<PathBuf>,
     wireguard_floor: Option<NtVersion>,
+    prelogon_dir: Option<PathBuf>,
 }
 
 /// The console's fixtures directory for wireguard-nt updates (`Some(None)`: the console runs, without fixtures).
@@ -60,6 +64,7 @@ impl Options {
         let (mut pipe, mut data, mut fake_engine, mut fake_openvpn, mut existing_data) =
             (None, None, false, false, false);
         let (mut wireguard_dll, mut wireguard_updates, mut wireguard_floor) = (None, None, None);
+        let mut prelogon_dir: Option<PathBuf> = None;
         let mut it = args.iter();
         while let Some(a) = it.next() {
             match a.as_str() {
@@ -75,6 +80,10 @@ impl Options {
                 }
                 "--wireguard-floor" if wireguard_floor.is_none() => {
                     wireguard_floor = Some(NtVersion::parse(it.next()?)?)
+                }
+                "--prelogon-dir" if prelogon_dir.is_none() => {
+                    prelogon_dir = Some(PathBuf::from(it.next()?)).filter(|p| p.is_absolute());
+                    prelogon_dir.as_ref()?;
                 }
                 _ => return None,
             }
@@ -93,6 +102,7 @@ impl Options {
             wireguard_dll,
             wireguard_updates,
             wireguard_floor,
+            prelogon_dir,
         })
     }
 }
@@ -100,7 +110,7 @@ impl Options {
 pub fn main(args: &[String]) -> i32 {
     let Some(o) = Options::parse(args) else {
         eprintln!(
-            r"usage: mvpn console --pipe \\.\pipe\WinVPN-test-<name> --data <absolute dir> [--fake-engine | --fake-openvpn] [--existing-data] [--wireguard-dll <absolute path>] [--wireguard-updates <absolute dir>] [--wireguard-floor <version>]"
+            r"usage: mvpn console --pipe \\.\pipe\WinVPN-test-<name> --data <absolute dir> [--fake-engine | --fake-openvpn] [--existing-data] [--wireguard-dll <absolute path>] [--wireguard-updates <absolute dir>] [--wireguard-floor <version>] [--prelogon-dir <absolute dir>]"
         );
         return 2;
     };
@@ -122,7 +132,7 @@ pub fn main(args: &[String]) -> i32 {
         super::wireguard::use_console_floor(floor);
     }
     let _ = UPDATES.set(o.wireguard_updates);
-    let data = data_dir::open_at(&o.data, Protection::Private, &[me]).map(Arc::new);
+    let data = data_dir::open_at(&o.data, Protection::Private, std::slice::from_ref(&me)).map(Arc::new);
     let log = ServiceLog::none();
     let fake = if o.fake_engine {
         let (a, b): (Box<dyn Engine>, Box<dyn Engine>) =
@@ -136,7 +146,10 @@ pub fn main(args: &[String]) -> i32 {
     } else {
         None
     };
-    let service = Arc::new(Service::new(real_host(data.clone(), &log, fake, None)));
+    let prelogon = o
+        .prelogon_dir
+        .map(|d| Box::new(prelogon_dir::FolderSource::console(&d, me.clone())) as Box<dyn PrelogonSource>);
+    let service = Arc::new(Service::new(real_host(data.clone(), &log, fake, None, prelogon)));
     let listener = match Listener::bind_endpoint(&o.pipe, Endpoint::ServiceForTests) {
         Ok(l) => l,
         Err(e) => {

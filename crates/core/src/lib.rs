@@ -27,6 +27,7 @@ pub mod l10n;
 pub mod liveness;
 pub mod log;
 pub mod logd;
+pub mod managed;
 pub mod management;
 pub mod mfa;
 pub mod mobileconfig;

@@ -223,6 +223,12 @@ pub fn is_separator(c: char) -> bool {
     imp::is_separator(c)
 }
 
+/// Whether a typed path is a Windows device, verbatim or NT object path (`\\?\…`, `\\.\…`, `\??\…`, with either
+/// slash: Windows reads `/` as `\`), never an ordinary file. Always `false` on Unix, where these are ordinary paths.
+pub fn is_device_path(path: &str) -> bool {
+    imp::is_device_path(path)
+}
+
 /// Whether a referenced path names an alternate data stream (Windows: a component with `:` after the drive).
 /// Always `false` on Unix, where `:` is an ordinary file name character.
 pub fn names_a_stream(path: &Path) -> bool {
@@ -285,3 +291,83 @@ impl fmt::Debug for NotRegularFile {
 }
 
 impl std::error::Error for NotRegularFile {}
+
+/// Whether file names compare case-insensitively on this OS (Windows, and macOS with its default APFS volume).
+pub const NAMES_CASE_INSENSITIVE: bool = cfg!(any(windows, target_os = "macos"));
+
+// MARK: - admin-only trees (the managed folder's trust rule)
+
+/// One path component's owner and mode, for [`chain_is_admin_only`] (Unix).
+#[cfg(feature = "vault")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainLink {
+    /// The owner's user id.
+    pub uid: u32,
+    /// The owning group id (not part of the rule: any group write is refused).
+    pub gid: u32,
+    /// The mode bits (`st_mode`).
+    pub mode: u32,
+    /// Whether the component is a symbolic link.
+    pub symlink: bool,
+}
+
+/// The pure Unix rule over the components from `/` to an item: every one is owned by root, is no symlink and is
+/// neither group- nor world-writable (no group exception: this also covers a Linux POSIX ACL, whose mask shows in
+/// the group bits).
+#[cfg(feature = "vault")]
+pub fn chain_is_admin_only(chain: &[ChainLink]) -> bool {
+    !chain.is_empty() && chain.iter().all(|m| !m.symlink && m.uid == 0 && m.mode & 0o022 == 0)
+}
+
+/// Whether only an administrator can have written `path` (a folder or a file at or below `root`).
+///
+/// - Unix: every component from `/` to `path` passes [`chain_is_admin_only`]; macOS: none has an extended ACL entry
+///   that allows a write-class right ([`has_allow_acl`]). `root` is not used. A relative path is `Ok(false)`.
+/// - Windows: `path` is admin-only from `root` down, and above `root` only what could replace or rename `root` is
+///   refused (`macvpn_winsys::acl_check::is_admin_only_below`). Verbatim drive paths are written as plain ones
+///   first ([`without_verbatim_disk`]).
+///
+/// # Errors
+/// Any component's metadata or ACL cannot be read (callers treat it as untrusted).
+#[cfg(feature = "vault")]
+pub fn admin_only_below(root: &Path, path: &Path) -> io::Result<bool> {
+    imp::admin_only_below(root, path)
+}
+
+/// Whether an open file's metadata passes the file part of [`admin_only_below`]: Unix: owned by root, not group-
+/// or world-writable (so the read uses the checked file); Windows: always `true` (the path check opened its own
+/// handle, and every folder on the way is admin-only).
+#[cfg(feature = "vault")]
+pub fn opened_admin_only(meta: &Metadata) -> bool {
+    imp::opened_admin_only(meta)
+}
+
+/// Whether `path` has an extended ACL entry that allows a write-class right (macOS; a symlink is not followed):
+/// write / add file, append / add subdirectory, delete, delete child, write security, change owner, write
+/// attributes or write extended attributes. Read-only allow entries and deny entries are accepted. Other OSes:
+/// `Ok(false)` (Linux ACLs show in the group bits; Windows ACLs are part of [`admin_only_below`]).
+///
+/// # Errors
+/// The ACL cannot be read.
+#[cfg(feature = "vault")]
+pub fn has_allow_acl(path: &Path) -> io::Result<bool> {
+    imp::has_allow_acl(path)
+}
+
+/// `\\?\C:\dir` (a verbatim path to a drive, as `fs::canonicalize` returns it on Windows) as `C:\dir`; every other
+/// path, including the other verbatim, UNC and device forms, is returned unchanged (the Windows check then refuses
+/// it). Pure text: the same on every OS, in every build (the WinVPN Service's pre-logon folder checks the
+/// importer's canonical references with it).
+pub fn without_verbatim_disk(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let mut chars = rest.chars();
+        if let (Some(drive), Some(':')) = (chars.next(), chars.next())
+            && drive.is_ascii_alphabetic()
+            && matches!(chars.next(), None | Some('\\'))
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}

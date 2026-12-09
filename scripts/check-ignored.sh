@@ -35,7 +35,7 @@ LIST_FILE=scripts/ignored-everywhere.txt
 if [ "$(uname -s)" = Linux ]; then
   PACKAGES=(-p macvpn-core -p macvpn-app-core -p macvpn-platform-api -p macvpn-platform-linux -p macvpn-unixsys -p macvpn-helper -p macvpn-control-client -p macvpn-app)
 else
-  PACKAGES=(-p macvpn-core -p macvpn-app-core -p macvpn-platform-api -p macvpn-platform-win -p macvpn-helper -p macvpn-winsys -p macvpn-control-client -p macvpn-app)
+  PACKAGES=(-p macvpn-core -p macvpn-app-core -p macvpn-platform-api -p macvpn-platform-win -p macvpn-helper -p macvpn-winsys -p macvpn-plap -p macvpn-control-client -p macvpn-app)
 fi
 # tests all|ignored [CARGO ARGS...]: the test names (without their module path's binary), sorted, once each.
 tests() {

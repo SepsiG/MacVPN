@@ -85,6 +85,7 @@ Rövid, lépésenkénti leírások: [Hogyan használd](how-to.hu.md). Ez az útm
 14. [Biztonsági mentés és visszaállítás](#14-biztonsági-mentés-és-visszaállítás)
 15. [Gyakori kérdések a széfről](#15-gyakori-kérdések-a-széfről)
 16. [Csapatkatalógusok](#16-csapatkatalógusok) ([felhasználóknak](#161-feliratkozás-egy-katalógusra), [rendszergazdáknak](#167-rendszergazdáknak-az-adminisztrátori-aláírókulcs), [biztonsági modell](#1611-biztonsági-modell))
+17. [Felügyelt konfigurációk (rendszergazdáknak)](#17-felügyelt-konfigurációk-rendszergazdáknak) ([A mappa előkészítése](#173-a-mappa-előkészítése), [Jamf Pro és Munki](#174-jamf-pro-és-munki))
 
 ---
 
@@ -1181,6 +1182,8 @@ Ha egy levelezőprogram több sorba törte a feliratkozási kódot, a MacVPN elu
 - **HTTPS:** csak `https://`, a macOS megbízható tanúsítványaival ellenőrizve. Átirányítást csak `https://` címre követ, legfeljebb ötöt. A hozzáférési tokent csak a feliratkozási cím saját hostjának és portjának küldi el, átirányítás után más hostnak soha. **Proxy nem támogatott:** a MacVPN a rendszer `curl` programjával, kiürített környezetben tölt le, ezért a `https_proxy`, az `all_proxy` és a macOS proxybeállításai nem érvényesek; a katalógus kiszolgálójának közvetlenül elérhetőnek kell lennie.
 - **Fájl:** egy csatolt hálózati megosztáson (SMB, NFS) vagy szinkronizált mappában lévő útvonal. Maga a fájl nem lehet szimbolikus link, szabályos fájlnak kell lennie, legfeljebb 8 MB-osnak. A nem csatolt megosztás, vagy egy éppen le nem tölthető felhőbeli fájl **nem elérhető** állapotot jelent, nem hibát (lásd [16.6](#166-hibaelhárítás-felhasználóknak)).
 
+**A fájlforrás egy útvonal ezen a Macen.** Windowsos gépről visszaállított biztonsági mentés, vagy az ott készült feliratkozási kód windowsos útvonalat hoz (`Z:\…`, `\\szerver\megosztás\…`). A visszaállítás ettől még sikerül; a feliratkozásnál **Ezen a számítógépen nem használható** és **A forrás ezen a számítógépen nem használható. Válaszd ki a katalógusfájlt.** áll, és semmi nem töltődik le hozzá. Kattints az üzenet melletti **Fájl kiválasztása…** gombra, és válaszd ki a katalógusfájlt ezen a Macen. Ha a beillesztett feliratkozási kódban ilyen útvonal van, ez áll: **Ez a feliratkozás egy másfajta számítógépen lévő fájlra mutat. Válaszd ki a katalógusfájlt ezen a számítógépen.** Ugyanebben az ablakban kattints a **Fájl kiválasztása…** gombra; a csapatkulcs és az ujjlenyomat megmarad. Egy linuxos útvonal (például `/mnt/team/…`) Macen is érvényes útvonal, ezért a linuxos gépről készült mentés megtartja, és a feliratkozásnál **A forrás nem érhető el** áll, amíg a **Forrás szerkesztése…** gombbal meg nem változtatod.
+
 ### 16.2 A katalógus kapcsolatai
 
 - Minden katalógusnak saját, legfelső szintű mappája van a katalógus nevével és **Csapat** jelvénnyel, a menüben és a Kapcsolatok ablakban is. Benne vannak a közzétevő mappái és színei.
@@ -1312,3 +1315,100 @@ A fájl mások számára is olvasható (`644`), mert kiszolgálásra készül; a
 - **Ellenőrzés, mint importnál.** A katalógus minden configja ugyanazokon a validátorokon megy át, mint egy import, és a kockázatos beállításokhoz minden tag saját jóváhagyása kell. A katalógus nem vihet felhasználói jelszót, és a root rétegben semmi nem változik.
 - **A titkaid.** A csapatkulcs és a hozzáférési token a széfben van, és a teljes mentésben (annak jelszavával lezárva, lásd [14.](#14-biztonsági-mentés-és-visszaállítás)); sosem kerülnek naplóba. A feliratkozási kódot a MacVPN sosem tárolja és nem mutatja: a **Feliratkozási kód másolása…** a vágólapra teszi úgy megjelölve, hogy a vágólapkezelők kihagyják, és az univerzális vágólap ne küldje át a többi eszközödre, majd 60 másodperc után, a **Széf zárolása most** parancsnál és kilépéskor törli (hacsak közben mást nem másoltál). A csapatkulcs **Másolás** gombja ugyanígy működik. A hozzáférési token a `curl` szabványos bemenetén megy, sosem a parancssorán, és sosem más hostra. A saját felhasználóneved és jelszavad sosem hagyja el a széfedet.
 - **Párosított appok.** Egy katalóguskapcsolat törlése vagy a leiratkozás minden párosított app engedélyezett kapcsolatai közül törli, így egy későbbi újrafeliratkozás sosem ad hozzáférést észrevétlenül egy appnak.
+
+## 17. Felügyelt konfigurációk (rendszergazdáknak)
+
+A **felügyelt konfigurációkkal** a rendszergazda a már megszokott eszközeivel juttat el VPN-konfigurációkat a Macekre (Jamf Pro, Munki, egy szkript, bármilyen MDM, amely csomagot tud telepíteni). A rendszergazda `.ovpn`, `.conf` vagy `.sstp` fájlokat másol egy olyan mappába, amelyet csak rendszergazda írhat. A MacVPN ezeket magától beolvassa egy csak olvasható **Felügyelt** mappába, követi a fájlok változásait, és törli a kapcsolatokat, ha a fájlok eltűnnek. Nincs aláírás és nincs kulcs: a bizalom abból ered, hogy ki írhatja a mappát (lásd [17.2](#172-ki-írhatja-a-mappát-a-bizalmi-szabály)).
+
+### 17.1 A mappa
+
+A mappa: `/Library/Application Support/MacVPN/Managed/`. A MacVPN nem hozza létre, ez a rendszergazda dolga (lásd [17.3](#173-a-mappa-előkészítése)).
+
+- **A közvetlenül a mappában lévő fájlok** a Mac minden felhasználójának szólnak.
+- **A `Managed/<felhasználó>/` mappában lévő fájlok** csak az adott felhasználónak. A `<felhasználó>` a fiók rövid neve (a saját mappájának neve); a kis- és nagybetű nem számít. Ide kerül a személyes klienstanúsítványt tartalmazó konfiguráció. Minden felhasználó MacVPN-je csak a közös fájlokat és a saját almappáját olvassa; a többi felhasználó almappáját figyelmen kívül hagyja.
+- Csak a `.ovpn`, `.conf` vagy `.sstp` végű fájlokat olvassa (a kis- és nagybetű mindegy), a típust (OpenVPN, WireGuard, strongSwan, SSTP) pedig úgy ismeri fel, mint importáláskor. Más fájlokat (`ca.crt`, kulcsok, jegyzetek) önmagukban sosem olvas be; a rejtett fájlokat (`.` kezdetű név), a szimbolikus linkeket és a mélyebb almappákat kihagyja.
+- A konfiguráció által hivatkozott fájlokat (`ca ca.crt`, `cert`, `key`, …) **ugyanabból a mappából** olvassa, és beépíti a konfigurációba, ahogy importáláskor. Ezekre is ugyanaz a bizalmi szabály vonatkozik.
+- Egy fájl legfeljebb **1 MB** lehet, és UTF-8 szövegnek kell lennie.
+- Minden fájlból egy kapcsolat lesz, a fájl kiterjesztés nélküli nevével (`Office.ovpn` → „Office”). Ha egy listában két fájlnak ugyanaz a neve, a második „Office (2)” lesz. A közös fájl és a felhasználó saját fájlja két külön kapcsolat.
+
+### 17.2 Ki írhatja a mappát: a bizalmi szabály
+
+A MacVPN csak olyan mappát és fájlt olvas be, amelyet rendszergazdának nem minősülő felhasználó nem írhatott. Az útvonal **minden eleme** a `/`-től a fájlig **a root tulajdonában** legyen, a csoport és a többiek **ne írhassák**, és **ne legyen szimbolikus link**. Ha egy ACL-bejegyzés bármilyen írást **engedélyez** (írás, hozzáfűzés, törlés, a jogosultságok vagy a tulajdonos módosítása, attribútumok írása), az is kizáró ok; a csak olvasást engedő és a tiltó bejegyzések rendben vannak. A konfigurációból hivatkozott fájlokat ugyanígy ellenőrzi.
+
+A szabálynak meg nem felelő mappát **egészében kihagyja**: semmit nem importál belőle, és a korábban belőle létrejött kapcsolatok **változatlanul megmaradnak**, így egy elhibázott jogosultságmódosítás nem vágja el a felhasználókat. A **Felügyelt konfigurációk** kártyán ilyenkor **Állapot: Kihagyva: nem biztonságos jogosultságok** áll, a hibalista pedig megnevezi a mappát: **Managed: Kihagyva: nem csak rendszergazda módosíthatja**. A felhasználó saját almappájánál ugyanez a jelzés; a közös fájlok ilyenkor is szinkronizálódnak, és a felhasználó meglévő felügyelt kapcsolatai megmaradnak. Egy szabálynak meg nem felelő fájlt kihagy és felsorol, a kapcsolata megmarad.
+
+A felhasználóknak viszont **olvasniuk** kell tudniuk a fájlokat, mert a MacVPN a felhasználó nevében fut. A közös fájlok legyenek mindenki számára olvashatók, a felhasználói almappa pedig csak az adott felhasználó számára, mert a személyes konfigurációban a felhasználó privát kulcsa van.
+
+### 17.3 A mappa előkészítése
+
+A Terminálban, rendszergazdaként:
+
+```sh
+M="/Library/Application Support/MacVPN/Managed"
+sudo mkdir -p "$M"
+sudo chown root:wheel "/Library/Application Support/MacVPN" "$M"
+sudo chmod 755 "/Library/Application Support/MacVPN" "$M"
+
+# Konfiguráció minden felhasználónak
+sudo cp Office.ovpn "$M/"
+sudo chown root:wheel "$M/Office.ovpn"
+sudo chmod 644 "$M/Office.ovpn"
+
+# Konfiguráció egyetlen felhasználónak
+sudo mkdir -p "$M/<felhasználó>"
+sudo chown root:wheel "$M/<felhasználó>"
+sudo chmod 750 "$M/<felhasználó>"
+sudo chmod -N "$M/<felhasználó>"
+sudo chmod +a "<felhasználó> allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit" "$M/<felhasználó>"
+sudo cp Company.ovpn "$M/<felhasználó>/"
+sudo chown root:wheel "$M/<felhasználó>/Company.ovpn"
+sudo chmod 640 "$M/<felhasználó>/Company.ovpn"
+```
+
+**Miért ACL, és miért nem `chown root:<felhasználó>`:** Macen a felhasználóknak nincs saját csoportjuk (mindenki a közös `staff` csoportban van), ezért a `chown root:<felhasználó>` hibát ad, a `root:staff` pedig minden felhasználónak megengedné az olvasást. Az ACL-bejegyzés csak a `<felhasználó>` számára ad olvasási jogot; írást nem enged, így a bizalmi szabály elfogadja. A mappába később másolt fájlok öröklik a bejegyzést: az `ls -le "$M/<felhasználó>"` minden fájlnál `inherited allow read` sort mutat. Az `mv`-vel **áthelyezett** fájl viszont megtartja a korábbi jogosultságait: ennek kézzel add meg a bejegyzést (`sudo chmod +a "<felhasználó> allow read,readattr,readextattr,readsecurity" "$M/<felhasználó>/Company.ovpn"`).
+
+Egy konfiguráció visszavonásához töröld a fájlját. Az összes visszavonásához töröld a mappát.
+
+### 17.4 Jamf Pro és Munki
+
+Mindkettővel ugyanaz az eredmény érhető el, mint a fenti parancsokkal:
+
+- **Közös konfigurációk:** egy csomag (Jamf Composerrel, `pkgbuild`-del vagy munkipkg-vel készítve), amely a fájlokat a `/Library/Application Support/MacVPN/Managed/` mappába telepíti, `root` tulajdonossal, `wheel` csoporttal, `644` móddal, a mappákat pedig `root:wheel` tulajdonnal, `755` móddal.
+- **Egy felhasználó konfigurációja:** felhasználónként egy csomag, az adott felhasználó Macére célozva, a fájllal a `Managed/<felhasználó>/` mappában (`root:wheel`, `640`), és egy postinstall szkripttel (Jamf Prónál egy szabályzat szkriptjével; a `$3` a bejelentkezett felhasználó), amely beállítja a mappát:
+
+```sh
+#!/bin/sh
+user="$3"   # Jamf Pro; Munki postinstall_script esetén a rövid nevet magad add meg
+M="/Library/Application Support/MacVPN/Managed"
+mkdir -p "$M/$user"
+chown root:wheel "/Library/Application Support/MacVPN" "$M" "$M/$user"
+chmod 755 "/Library/Application Support/MacVPN" "$M"
+chmod 750 "$M/$user"
+chmod -N "$M/$user"
+chmod +a "$user allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit" "$M/$user"
+for f in "$M/$user"/*; do [ -f "$f" ] && chmod -N "$f" && chmod 640 "$f" && chmod +a "$user allow read,readattr,readextattr,readsecurity" "$f"; done
+```
+
+A `chmod -N` előbb törli az ACL-t, így a szkript újra lefuttatható anélkül, hogy kétszer venné fel a bejegyzést. Ha a csomag fájljait eltávolítod (a Munki eltávolításával, vagy egy őket törlő Jamf-szabályzattal), a kapcsolatok is eltűnnek.
+
+### 17.5 Amit a felhasználók látnak
+
+- A Kapcsolatok ablakban és a menüben a felügyelt kapcsolatok egy legfelső szintű **Felügyelt** mappában vannak, mindegyik **Felügyelt** jelvénnyel (súgószöveg: **A szervezeted kezeli**).
+- **Csak olvashatók**, mint a csapatkatalógus kapcsolatai ([16.2](#162-a-katalógus-kapcsolatai)): a név, a konfiguráció és a mappa nem módosítható, a szerkesztőben **A szervezeted kezeli** áll. A felhasználó csatlakozhat, kitűzheti és sorba rendezheti őket, saját színt adhat nekik, és a **Másolat saját kapcsolatként…** paranccsal szerkeszthető másolatot készíthet, amelyet a későbbi változások nem érintenek. A kockázatos beállításokat ([7.7](#77-nem-engedélyezett-direktíva--tiltott-direktíva)) minden felhasználó maga jelöli be a szerkesztőben, és ha a konfiguráció változik, újra rákérdez.
+- **A jelszót az első csatlakozáskor kéri.** A felügyelt konfiguráció sosem hordozza a felhasználó titkait: az `auth-user-pass <fájl>` és az `askpass <fájl>` sorból kimarad a fájlnév, és a fájlt nem olvassa be. A MacVPN az első csatlakozáskor kéri a felhasználónevet és a jelszót (és a privát kulcs jelszavát), a **Mentés a széfbe** pedig a felhasználó saját széfjébe menti őket. A fájl változásakor is megmaradnak.
+- **A Felügyelt konfigurációk kártya:** Kapcsolatok ablak → **Csapatkatalógusok** → **Felügyelt konfigurációk**. Mutatja a **Mappa**, a **Saját mappa**, az **Állapot** (**Használatban**, **Kihagyva: nem biztonságos jogosultságok**, **Nem olvasható** vagy **Nincs**), a **Legutóbbi szinkronizálás** és a **Kapcsolatok** sort, alattuk pedig a kihagyott fájlokat, soronként egy **fájl: ok** formában. A **Szinkronizálás most** azonnal beolvassa a mappát. Ha nincs mappa és nincs felügyelt kapcsolat, a kártya helyén egyetlen sor áll: **Ezen a gépen nincs felügyelt mappa**.
+
+### 17.6 Változások, törlések és hibák
+
+**Mikor olvassa be a MacVPN a mappát:** induláskor, amikor a mappa vagy a felhasználó almappája változik (fájlrendszer-események; a 2 másodpercen belüli változások egynek számítanak, így több fájl másolása egyetlen szinkronizálás), amikor a Mac felébred alvásból, biztonsági mentés visszaállítása után, nyelvváltáskor és a **Szinkronizálás most** gombra. Időközönkénti lekérdezés nincs. Zárolt széf mellett semmi nem változik: a szinkronizálás a feloldás után azonnal lefut. A MacVPN futása közben létrehozott mappát a következő ébredés, széffeloldás, a **Szinkronizálás most** vagy a következő indítás veszi észre, és onnantól figyeli.
+
+- **Új fájl:** új kapcsolat jön létre.
+- **Módosított fájl:** a kapcsolata frissül. A már felépült kapcsolat azokkal a beállításokkal fut tovább, amelyekkel elindult; az új konfigurációt a következő csatlakozástól használja. A kapcsolat megtartja a kitűzését, a sorrendbeli helyét és a mentett jelszavát, mert a fájl neve és helye azonosítja. A fájl **átnevezése** törlésnek és új fájlnak számít: az új kapcsolat ezek nélkül indul.
+- **Törölt fájl:** a kapcsolata törlődik. A felépült kapcsolat fennmarad, mellette ez áll: **Törölve a felügyelt mappából — a bontás után eltűnik**, és a bontás után törlődik.
+- **Üres vagy törölt mappa:** minden felügyelt kapcsolat törlődik (a felépültek a bontás után), a **Felügyelt** mappával együtt.
+- **A fájlokat egyenként cseréld vagy frissítsd; a mappát ne töröld és hozd létre újra.** Ha a mappa akár csak egy pillanatra is hiányzik, minden felügyelt kapcsolat törlődik, a mentett jelszavával együtt.
+- **Hibás fájl** (tiltott direktíva, hiányzó vagy a bizalmi szabálynak meg nem felelő hivatkozott fájl, ismeretlen típus, 1 MB-nál nagyobb, nem UTF-8, nem olvasható): a kártya hibalistájában megjelenik, például **Office.ovpn: A fájl nagyobb 1 MB-nál**. A többi fájl ettől még szinkronizálódik, a hibás fájl kapcsolata pedig, ha volt, változatlan marad.
+- **A `management` sorokat** (például az OpenVPN GUI profiljaiból) importáláskor megjegyzéssé alakítja, ahogy a kézi importnál: a MacVPN a saját management-felületével futtatja az OpenVPN-t.
+- **Nem olvasható mappa** (**Állapot: Nem olvasható**): semmi nem változik, amíg újra olvasható nem lesz.
+
+A felügyelt kapcsolatok a csapatkatalógus-feliratkozásokhoz hasonlóan bekerülnek a biztonsági mentésbe. Visszaállítás után a MacVPN azonnal szinkronizál, így a kapcsolatok annak a Macnek a mappáját követik, amelyre visszaállítottad őket.

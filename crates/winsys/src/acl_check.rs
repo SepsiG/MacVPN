@@ -36,6 +36,10 @@ const WRITE_DAC: u32 = 0x0004_0000;
 const WRITE_OWNER: u32 = 0x0008_0000;
 const GENERIC_ALL: u32 = 0x1000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
+const FILE_READ_DATA: u32 = 0x0001; // FILE_LIST_DIRECTORY on a directory
+const GENERIC_READ: u32 = 0x8000_0000;
+/// The rights that read a file's data or list a folder.
+const READ_RIGHTS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
 
 /// The rights nobody but the trusted owners may have on the file and its directory.
 const WRITE_RIGHTS: u32 = FILE_WRITE_DATA
@@ -48,6 +52,9 @@ const WRITE_RIGHTS: u32 = FILE_WRITE_DATA
     | GENERIC_ALL;
 /// The same for the directories above them.
 const ANCESTOR_WRITE_RIGHTS: u32 = WRITE_RIGHTS & !FILE_APPEND_DATA;
+
+/// The rights that could replace or rename a folder whose parent is checked by [`is_admin_only_below`].
+const REPLACE_ROOT_RIGHTS: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
 
 /// `INHERIT_ONLY_ACE` (winnt.h).
 const INHERIT_ONLY_ACE: u8 = 0x08;
@@ -66,7 +73,87 @@ fn trusted() -> io::Result<[Sid; 3]> {
 /// documentation). `Err` when the path is not a plain absolute path or anything on it cannot be read.
 pub fn is_admin_only(path: &Path) -> io::Result<bool> {
     plain_absolute(path)?;
-    let trusted = trusted()?;
+    check_chain(path, &trusted()?, |depth| if depth <= 1 { WRITE_RIGHTS } else { ANCESTOR_WRITE_RIGHTS })
+}
+
+/// Like [`is_admin_only`], for a folder tree whose parents are not admin-only in the strict sense, such as
+/// `C:\ProgramData` (`BUILTIN\Users` may add files and folders there, without the inherit-only flag).
+///
+/// From `root` down to `path` (both included) the full rule applies: a trusted owner and no ACE that grants any
+/// other SID a write right. Above `root` only the rights that could replace or rename `root` are refused: `DELETE`,
+/// delete child, `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_WRITE` and `GENERIC_ALL`. Reparse points are refused
+/// everywhere. `path` must be `root` or below it (compared by components, case-insensitively), else `Ok(false)`.
+pub fn is_admin_only_below(root: &Path, path: &Path) -> io::Result<bool> {
+    is_admin_only_below_trusting(root, path, &[])
+}
+
+/// [`is_admin_only_below`] with `also` trusted next to SYSTEM, Administrators and TrustedInstaller (as owners and
+/// as writers). The WinVPN Service passes nothing; its tests pass the user that runs them, who cannot create a
+/// folder owned by SYSTEM.
+pub fn is_admin_only_below_trusting(root: &Path, path: &Path, also: &[Sid]) -> io::Result<bool> {
+    plain_absolute(root)?;
+    plain_absolute(path)?;
+    let root_depth = component_keys(root).len();
+    let Some(path_depth) = below_depth(root, path) else { return Ok(false) };
+    // `depth` counts from `path` upwards: 0 is `path`, so the object is within the tree while depth <= path_depth - root_depth.
+    let inside = path_depth - root_depth;
+    let mut trusted = trusted()?.to_vec();
+    trusted.extend_from_slice(also);
+    check_chain(path, &trusted, |depth| rights_below_root(depth, inside))
+}
+
+/// Whether anyone but SYSTEM, Administrators, TrustedInstaller and `also` can read `path` itself (list it, when
+/// it is a folder), by its own DACL: the WinVPN pre-logon folder must be admin-only for reading too. Any allow ACE
+/// that applies to the object (inherited ones included) and grants a read right to an untrusted SID makes it
+/// readable. Deny ACEs are ignored, so the check can only fail closed (a deny that would in fact block the read
+/// still counts as readable). A null DACL or an ACE whose grantee is not parsed counts as readable. The owner is
+/// **not** checked (an owner can always rewrite the DACL): the caller must check it. Reparse points are not
+/// followed (the caller checks the chain with [`is_admin_only_below_trusting`]). `Err` when the path is not plain
+/// or cannot be read.
+pub fn readable_by_others(path: &Path, also: &[Sid]) -> io::Result<bool> {
+    plain_absolute(path)?;
+    let mut trusted = trusted()?.to_vec();
+    trusted.extend_from_slice(also);
+    let f = file::open_metadata(path, false)?;
+    let (_, aces) = file::owner_and_aces(&f)?;
+    Ok(others_can_read(aces.as_deref(), &trusted))
+}
+
+/// The pure rule of [`readable_by_others`].
+fn others_can_read(aces: Option<&[AceEntry]>, trusted: &[Sid]) -> bool {
+    let Some(aces) = aces else { return true };
+    aces.iter().any(|a| {
+        if a.flags & INHERIT_ONLY_ACE != 0 || a.mask & READ_RIGHTS == 0 {
+            return false;
+        }
+        match (&a.sid, a.allow) {
+            (Some(sid), true) => !trusted.contains(sid),
+            (Some(_), false) => false,
+            (None, _) => true,
+        }
+    })
+}
+
+/// The rights refused on the object `depth` levels above `path`, when `inside` levels of the chain lie within the
+/// root (`depth <= inside` is `root` or below).
+fn rights_below_root(depth: usize, inside: usize) -> u32 {
+    if depth <= inside { WRITE_RIGHTS } else { REPLACE_ROOT_RIGHTS }
+}
+
+/// The lowercase components of a plain absolute path (the file system compares names case-insensitively).
+fn component_keys(path: &Path) -> Vec<String> {
+    path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect()
+}
+
+/// The number of components of `path` when it is `root` or below it, else `None`.
+fn below_depth(root: &Path, path: &Path) -> Option<usize> {
+    let (r, p) = (component_keys(root), component_keys(path));
+    (p.len() >= r.len() && p[..r.len()] == r[..]).then_some(p.len())
+}
+
+/// Walks `path` and its ancestors (`depth` 0 is `path`), refusing reparse points and applying
+/// [`only_trusted_can_write`] with `trusted` and the rights `rights_at(depth)`.
+fn check_chain(path: &Path, trusted: &[Sid], rights_at: impl Fn(usize) -> u32) -> io::Result<bool> {
     for (depth, p) in path.ancestors().enumerate() {
         let f = file::open_metadata(p, false)?;
         if let Some(tag) = file::info(&f)?.reparse_tag
@@ -75,8 +162,7 @@ pub fn is_admin_only(path: &Path) -> io::Result<bool> {
             return Ok(false);
         }
         let (owner, aces) = file::owner_and_aces(&f)?;
-        let rights = if depth <= 1 { WRITE_RIGHTS } else { ANCESTOR_WRITE_RIGHTS };
-        if !only_trusted_can_write(&owner, aces.as_deref(), rights, &trusted) {
+        if !only_trusted_can_write(&owner, aces.as_deref(), rights_at(depth), trusted) {
             return Ok(false);
         }
     }
@@ -158,5 +244,64 @@ mod tests {
         assert!(check(&system, &[ace(false, None, RX, 0)], WRITE_RIGHTS));
         // Write attributes and extended attributes do not change the content.
         assert!(check(&system, &[ace(true, Some(&users), RX | 0x0110, 0)], WRITE_RIGHTS));
+    }
+
+    #[test]
+    fn below_root_the_full_rule_applies_and_above_it_only_the_replace_rights() {
+        // path = C:\ProgramData\M\a, root = C:\ProgramData\M: components C:\, ProgramData, M, a.
+        let (root, path) = (Path::new(r"C:\ProgramData\M"), Path::new(r"C:\ProgramData\M\a"));
+        let inside = below_depth(root, path).unwrap() - component_keys(root).len();
+        assert_eq!(inside, 1);
+        assert_eq!(rights_below_root(0, inside), WRITE_RIGHTS, "path");
+        assert_eq!(rights_below_root(1, inside), WRITE_RIGHTS, "root");
+        assert_eq!(rights_below_root(2, inside), REPLACE_ROOT_RIGHTS, "ProgramData");
+        assert_eq!(rights_below_root(3, inside), REPLACE_ROOT_RIGHTS, "C:\\");
+
+        let trusted = trusted().unwrap();
+        let [system, _, _] = trusted.clone();
+        let users = Sid::builtin_users();
+        // ProgramData: Users may add files and folders (CI, no inherit-only flag).
+        let program_data = [ace(true, Some(&users), FILE_WRITE_DATA | FILE_APPEND_DATA | 0x0010 | 0x0100, 0x02)];
+        assert!(only_trusted_can_write(&system, Some(&program_data), REPLACE_ROOT_RIGHTS, &trusted));
+        assert!(!only_trusted_can_write(&system, Some(&program_data), WRITE_RIGHTS, &trusted));
+        // Users that may delete or change the DACL of the parent could replace the root.
+        for right in [DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE, GENERIC_ALL] {
+            let aces = [ace(true, Some(&users), right, 0)];
+            assert!(!only_trusted_can_write(&system, Some(&aces), REPLACE_ROOT_RIGHTS, &trusted), "{right:#x}");
+        }
+    }
+
+    #[test]
+    fn the_path_must_be_the_root_or_below_it() {
+        let root = Path::new(r"C:\ProgramData\WinVPN-Managed");
+        assert!(below_depth(root, root).is_some());
+        assert!(below_depth(root, Path::new(r"c:\programdata\winvpn-managed\Alice\a.ovpn")).is_some());
+        assert!(below_depth(root, Path::new(r"C:\ProgramData")).is_none());
+        assert!(below_depth(root, Path::new(r"C:\ProgramData\WinVPN-Managed2\a")).is_none());
+        assert!(below_depth(root, Path::new(r"D:\ProgramData\WinVPN-Managed")).is_none());
+    }
+
+    #[test]
+    fn only_trusted_sids_may_read() {
+        let trusted = trusted().unwrap();
+        let [system, admins, _] = trusted.clone();
+        let users = Sid::builtin_users();
+        const FULL: u32 = 0x001F_01FF;
+        let admin_only = [ace(true, Some(&system), FULL, 0), ace(true, Some(&admins), FULL, 0)];
+        assert!(!others_can_read(Some(&admin_only), &trusted));
+        let with_users = [ace(true, Some(&system), FULL, 0), ace(true, Some(&users), 0x0012_0089, 0)];
+        assert!(others_can_read(Some(&with_users), &trusted));
+        // An inherited allow ACE (OBJECT_INHERIT | CONTAINER_INHERIT | INHERITED) applies to the object too.
+        assert!(others_can_read(Some(&[ace(true, Some(&users), 0x0012_00A9, 0x13)]), &trusted));
+        // Inherit-only grants nothing here; a deny ACE grants nothing (it is ignored); generic rights count.
+        assert!(!others_can_read(Some(&[ace(true, Some(&users), 0x0012_0089, INHERIT_ONLY_ACE)]), &trusted));
+        assert!(!others_can_read(Some(&[ace(false, Some(&users), 0x0012_0089, 0)]), &trusted));
+        assert!(others_can_read(Some(&[ace(true, Some(&users), GENERIC_READ, 0)]), &trusted));
+        assert!(others_can_read(Some(&[ace(true, Some(&users), GENERIC_ALL, 0)]), &trusted));
+        // A right that reads nothing (synchronize only) is fine.
+        assert!(!others_can_read(Some(&[ace(true, Some(&users), 0x0010_0000, 0)]), &trusted));
+        // Unknown grantee or a null DACL: readable (fail closed).
+        assert!(others_can_read(Some(&[ace(true, None, FILE_READ_DATA, 0)]), &trusted));
+        assert!(others_can_read(None, &trusted));
     }
 }

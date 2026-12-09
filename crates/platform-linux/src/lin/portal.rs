@@ -3,13 +3,14 @@
 //! `FileChooser`'s `OpenFile` / `SaveFile` with the `Response` signal on the returned request object. The file
 //! chooser has an empty parent window id (not modal to the panel; LinVPN plan, "Resolved points").
 
-use crate::pure::portal::{dark_from_color_scheme, paths_from_uris};
+use crate::pure::portal::{dark_from_color_scheme, only_remote_uris, paths_from_uris};
 use macvpn_core::l10n;
 use macvpn_platform_api::{FilePanels, NativeWindow};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use zbus::blocking::Proxy;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
@@ -58,6 +59,13 @@ pub fn watch_color_scheme(on_change: Box<dyn Fn() + Send + Sync>) {
         .ok();
 }
 
+/// Why the last open request handed over nothing ([`FilePanels::take_refusal`]); the app opens one panel at a time.
+static REFUSAL: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_refusal(why: Option<String>) {
+    *REFUSAL.lock().unwrap_or_else(PoisonError::into_inner) = why;
+}
+
 /// Each request's `handle_token` (letters, digits and `_` only): unique within the process.
 static TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -99,6 +107,12 @@ pub fn choose(save: bool, multiple: bool, suggested: &str, title: &str) -> Vec<P
         .and_then(|v| v.try_clone().ok())
         .and_then(|v| Vec::<String>::try_from(v).ok())
         .unwrap_or_default();
+    if !save && only_remote_uris(&uris) {
+        set_refusal(Some(l10n::tr(
+            "Mount the share first (open it in Files), then choose the file from the mounted folder.",
+            &[],
+        )));
+    }
     paths_from_uris(&uris)
 }
 
@@ -141,6 +155,7 @@ pub struct Panels;
 
 impl FilePanels for Panels {
     fn choose_files(&self, _parent: NativeWindow, multiple: bool, done: Box<dyn FnOnce(Vec<PathBuf>)>) {
+        set_refusal(None);
         ask(false, multiple, String::new(), l10n::tr("Open", &[]), done);
     }
 
@@ -153,5 +168,9 @@ impl FilePanels for Panels {
     ) {
         let title = message.map(str::to_string).unwrap_or_else(|| l10n::tr("Save", &[]));
         ask(true, false, suggested.to_string(), title, Box::new(move |paths| done(paths.into_iter().next())));
+    }
+
+    fn take_refusal(&self) -> Option<String> {
+        REFUSAL.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }

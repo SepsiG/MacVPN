@@ -24,8 +24,10 @@ mod dock;
 mod fit;
 mod folders;
 mod guard;
+mod join;
 mod language;
 mod manage;
+mod managed;
 mod navigation;
 mod notifications;
 mod open_files;
@@ -225,9 +227,17 @@ fn build_state(
         kdf: KdfParams::DEFAULT,
         clock: Arc::new(SystemClock),
     }));
+    // The managed folder (none in the sandbox): syncs through the catalog service; started after the launch steps.
+    let managed = managed::ManagedApp::new(
+        platform.managed_root(),
+        platform.system().login_name(),
+        catalog_service.clone(),
+        env.sandbox,
+    );
     let catalog = catalog::CatalogApp::new(catalog_service, catalog_publisher, storage.vault.clone(), env.sandbox);
     Arc::new(AppState {
         catalog,
+        managed,
         updates,
         login_item: RwLock::new(None),
         connections,
@@ -313,6 +323,8 @@ fn connect_hooks(app: &AppHandle, state: &Arc<AppState>) {
     state.control.attach(&state.manager);
     // The team catalogs: notifications, the log, the allowlist pruning, the pending removals' listener.
     catalog::connect_hooks(state);
+    // The managed folder: its card in the Connections window reads the status again after a sync changed it.
+    managed::connect_hooks(app, state);
     // A staged native profile is deleted once its service is listed (the Swift `stagedProfiles.servicesSeen`).
     let profiles = state.native_profiles.clone();
     state.manager.set_on_native_services_seen(move |ids| profiles.services_seen(ids));
@@ -443,8 +455,9 @@ fn run_late_launch_step(app: &AppHandle, state: &Arc<AppState>, step: LaunchStep
                 })
                 .expect("poller thread");
         }
-        // The team catalog scheduler: a launch round, then every 30 s it checks what is due; the wake hook and
-        // `vault::after_unlock` ask it for a round, and it skips its rounds while the vault is locked. The handle is
+        // The team catalog scheduler: a launch round, then it sleeps until the next refresh is due (without a timer
+        // when none is); the wake hook, `vault::after_unlock` and a restore ask it for a round, and it skips its
+        // rounds while the vault is locked. The handle is
         // kept and joined at quit (`AppState::stop_polling`).
         LaunchStep::StartCatalogRefresh => state.catalog.start_scheduler(),
         LaunchStep::MigrateKeychain | LaunchStep::SweepStagedProfiles | LaunchStep::RemoveLegacyProfiles => {}
@@ -799,6 +812,8 @@ fn main() {
             catalog::publication_copy_subscription,
             catalog::publication_forget,
             catalog::catalog_copy_team_key,
+            managed::managed_view,
+            managed::managed_sync_now,
             open_files::open_files_take,
         ])
         .on_window_event(|window, event| {
@@ -871,7 +886,7 @@ fn main() {
             if !lifecycle.install_terminate_handler(Box::new(move || system_terminate_request(&terminating))) {
                 eprintln!("MacVPN: applicationShouldTerminate could not be installed");
             }
-            // A woken Mac refreshes at once (the Swift `didWakeNotification`), the team catalogs too.
+            // A woken Mac refreshes at once (the Swift `didWakeNotification`), the team catalogs and the managed folder too.
             // Auto-reconnect first learns which connections were up (the states before the poller's refresh).
             let poller = state.poller.clone();
             let catalogs = state.catalog.service.clone();
@@ -880,6 +895,7 @@ fn main() {
                 waking.reconnect.send(reconnect::Event::Wake(reconnect::connected_keys(&waking)));
                 poller.wake();
                 catalogs.wake();
+                waking.managed.request();
             }));
             let sleeping = state.clone();
             lifecycle.observe_sleep(Box::new(move || {
@@ -911,6 +927,8 @@ fn main() {
                 for step in &LAUNCH_SEQUENCE[3..] {
                     run_late_launch_step(&handle, &state, *step);
                 }
+                // The managed folder: its watch and the first sync (a locked vault waits for the unlock).
+                state.managed.start();
                 // Files opened from Finder before or during the launch: imported now if the vault is open (else
                 // after the unlock or the vault's creation).
                 open_files::launched(&state);

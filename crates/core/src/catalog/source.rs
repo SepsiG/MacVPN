@@ -30,17 +30,54 @@ const DEFAULT_PORT: u16 = 443;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum CatalogSource {
     Https(HttpsUrl),
+    /// An absolute path of this OS ([`parse_file_source`]).
     File(PathBuf),
+    /// An absolute path of another kind of computer (a Windows share or drive on macOS and Linux, a `/…` path on
+    /// Windows), from a backup or a subscription string made there. Kept as written (so it round-trips through the
+    /// vault, a backup and a subscription string unchanged), never read: the user chooses the file on this computer.
+    ForeignFile(String),
 }
 
 impl CatalogSource {
+    /// A file source as stored or sent: a path of this OS is [`CatalogSource::File`], an absolute path of another
+    /// kind of computer is [`CatalogSource::ForeignFile`]; anything else is refused as by [`parse_file_source`].
+    ///
+    /// ```
+    /// # use macvpn_core::catalog::source::CatalogSource;
+    /// let foreign = if cfg!(windows) { "/Volumes/Team/t.macvpncatalog" } else { r"Z:\Team\t.macvpncatalog" };
+    /// assert!(!CatalogSource::parse_file(foreign).unwrap().is_usable_here());
+    /// ```
+    pub fn parse_file(input: &str) -> Result<CatalogSource, SourceError> {
+        match parse_file_source(input) {
+            Ok(path) => Ok(CatalogSource::File(path)),
+            Err(SourceError::NotAbsolute) if is_foreign_absolute(input) => Ok(CatalogSource::ForeignFile(input.into())),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `false` for a [`CatalogSource::ForeignFile`]: it is never fetched.
+    pub fn is_usable_here(&self) -> bool {
+        !matches!(self, CatalogSource::ForeignFile(_))
+    }
+
     /// For logs and the UI: a URL without its query, a file by its file name only.
     pub fn redacted(&self) -> String {
         match self {
             CatalogSource::Https(url) => url.redacted(),
             CatalogSource::File(path) => file_name(path),
+            CatalogSource::ForeignFile(text) => text.rsplit(['/', '\\']).next().unwrap_or_default().to_string(),
         }
     }
+}
+
+/// An absolute path on some kind of computer: `/…` (macOS, Linux), `X:\…` or `X:/…` (a Windows drive), or
+/// `\\server\share…` (a Windows share; not a device or verbatim path `\\.\…`, `\\?\…`).
+fn is_foreign_absolute(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    let drive =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    let unc = input.strip_prefix("\\\\").is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['.', '?', '\\']));
+    input.starts_with('/') || drive || unc
 }
 
 impl fmt::Debug for CatalogSource {
@@ -48,6 +85,7 @@ impl fmt::Debug for CatalogSource {
         match self {
             CatalogSource::Https(url) => write!(f, "Https({url:?})"),
             CatalogSource::File(path) => write!(f, "File({path:?})"),
+            CatalogSource::ForeignFile(text) => write!(f, "ForeignFile({text:?})"),
         }
     }
 }
@@ -336,13 +374,17 @@ impl HttpsUrl {
 
 /// An absolute path of this OS (macOS: `/…`; Windows: `C:\…` or a UNC share `\\server\share\…`) of at most
 /// [`MAX_PATH_BYTES`] without control characters (`~/` is expanded by the caller). Windows' device and verbatim
-/// paths (`\\.\…`, `\\?\…`: a pipe, a raw volume) are refused (only Windows parses them as such).
+/// paths (`\\.\…`, `\\?\…`, `\??\…`, with either slash: a pipe, a raw volume) are refused on Windows
+/// ([`fsx::is_device_path`]).
 pub fn parse_file_source(input: &str) -> Result<PathBuf, SourceError> {
     use std::path::{Component, Prefix};
     if input.len() > MAX_PATH_BYTES {
         return Err(SourceError::TooLong);
     }
     if input.chars().any(char::is_control) {
+        return Err(SourceError::BadPath);
+    }
+    if fsx::is_device_path(input) {
         return Err(SourceError::BadPath);
     }
     let path = Path::new(input);

@@ -53,6 +53,12 @@ pub trait HelperClient: Send + Sync {
     fn dns_check(&self, _id: &Uuid) -> Option<DnsState> {
         None
     }
+    /// Whether `status` can report a connection the app does not store: WinVPN's pre-logon connection (started on
+    /// the sign-in screen, handed to this user at sign-in). The manager then asks for the status for a while after
+    /// start even without its own root-backed connections. Default: no.
+    fn may_report_prelogon(&self) -> bool {
+        false
+    }
     fn down(&self, kind: VPNKind, id: &Uuid) -> Result<(), String>;
     /// `mvpn respond openvpn <id>` (MFA answer to the management bridge).
     fn respond(&self, id: &Uuid, kind: AuthResponseKind, response: &str) -> Result<(), String>;

@@ -3,12 +3,14 @@
 //! - An OS `cfg` (`cfg(target_os …)`, `cfg(unix)`, `cfg(windows)`, their `not(…)`, `any(…)` and `all(…)`
 //!   combinations, `cfg_attr(…)` and `cfg!(…)` with one of them, or `target_os =` anywhere in code) appears in
 //!   production code only in `crates/core/src/fsx/`, `crates/platform-mac/`, `crates/platform-win/`,
-//!   `crates/platform-linux/`, `crates/winsys/`, `crates/unixsys/`, `crates/helper/src/{macos,windows,linux}/`, the
+//!   `crates/platform-linux/`, `crates/winsys/`, `crates/unixsys/`, `crates/plap/`,
+//!   `crates/helper/src/{macos,windows,linux}/`, the
 //!   helper's binary entry `crates/helper/src/main.rs` and `app/src-tauri/src/platform/`. A `cfg` whose predicate is a macro metavariable (`cfg($m)`) counts as one,
 //!   because the scan cannot see what it expands to; so do `#[path = …]` and `include!(…)`, which pull in code
 //!   from places the scan does not read.
 //! - `unsafe`, and an `allow`/`expect`/`warn` of the `unsafe_code` lint, appear only in `crates/platform-mac`,
-//!   `crates/platform-win`, `crates/platform-linux`, `crates/winsys`, `crates/unixsys` and `crates/helper`.
+//!   `crates/platform-win`, `crates/platform-linux`, `crates/winsys`, `crates/unixsys`, `crates/helper` and
+//!   `crates/plap` (the pre-logon credential provider DLL, Windows only).
 //!
 //! Scanned: `crates/*/src` and `app/src-tauri/src`. Comments and string literals are not code. Tests are outside the
 //! cfg rule (see the plan's "Resolved points"): an item under `#[cfg(test)]` (the unit test module) is skipped for
@@ -25,6 +27,7 @@ const CFG_ALLOWED: &[&str] = &[
     "crates/platform-linux/",
     "crates/winsys/",
     "crates/unixsys/",
+    "crates/plap/",
     "crates/helper/src/macos/",
     "crates/helper/src/windows/",
     "crates/helper/src/linux/",
@@ -39,6 +42,7 @@ const UNSAFE_ALLOWED: &[&str] = &[
     "crates/winsys/",
     "crates/unixsys/",
     "crates/helper/",
+    "crates/plap/",
 ];
 
 /// The words that make a `cfg` predicate an OS one.
@@ -488,6 +492,7 @@ fn the_allow_lists_are_exactly_the_platform_places() {
             "crates/platform-linux/",
             "crates/winsys/",
             "crates/unixsys/",
+            "crates/plap/",
             "crates/helper/src/macos/",
             "crates/helper/src/windows/",
             "crates/helper/src/linux/",
@@ -504,6 +509,7 @@ fn the_allow_lists_are_exactly_the_platform_places() {
             "crates/winsys/",
             "crates/unixsys/",
             "crates/helper/",
+            "crates/plap/",
         ]
     );
 }

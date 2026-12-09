@@ -14,6 +14,7 @@ use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -71,7 +72,10 @@ pub fn serve<H: Host + 'static>(
                     let peer = stream.identify();
                     drop(place);
                     match peer {
-                        Ok(peer) => handle(stream, peer.sid.to_string(), &service, &in_flight, &*thread_log),
+                        Ok(peer) => {
+                            let caller = Caller { sid: peer.sid.to_string(), session: session_of(peer.pid) };
+                            handle(stream, caller, &service, &in_flight, &*thread_log)
+                        }
                         // Not identifiable (anonymous impersonation only, silent, or gone): closed unanswered.
                         Err(_) => drop(stream),
                     }
@@ -135,22 +139,29 @@ impl Read for Deadline<'_> {
     }
 }
 
+/// The Windows session of process `pid` (`None`: it cannot be read, or the process is gone).
+fn session_of(pid: u32) -> Option<u32> {
+    let mut session = 0u32;
+    // SAFETY: a plain out parameter.
+    (unsafe { ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
+}
+
 fn handle<H: Host>(
     mut stream: PipeStream,
-    sid: String,
+    caller: Caller,
     service: &Service<H>,
     in_flight: &Mutex<HashMap<String, usize>>,
     log: &dyn Fn(&str),
 ) {
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-    let Some(_slot) = Slot::take(in_flight, &sid) else {
+    let Some(_slot) = Slot::take(in_flight, &caller.sid) else {
         let _ = proto::write_response(&mut stream, &Response::fail(1, &tr("Too many requests", &[])));
         return;
     };
     let read = proto::read_request(&mut Deadline { stream: &stream, until: Instant::now() + REQUEST_TIMEOUT });
     let answer = match read {
         // The request, with its secrets, is dropped (zeroed) at the end of this arm, before the answer is written.
-        Ok(req) => service.handle(&Caller { sid: sid.clone() }, &req),
+        Ok(req) => service.handle(&caller, &req),
         Err(ProtoError::TooLarge) => Response::fail(2, &tr("The config is too large (1 MB at most)", &[])),
         Err(_) => Response::fail(2, &tr("Invalid input", &[])),
     };

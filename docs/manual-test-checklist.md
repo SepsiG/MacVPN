@@ -279,6 +279,97 @@ A DNS a dynamic store-on át, kapcsolatonkénti DNS-módokkal (a terv: `docs/sup
 - [ ] (n12) **WireGuard és SSTP**: az (n2) és az (n3) egyszer-egyszer mindkettővel
 - [ ] (n13) **OpenVPN 2.7**, a szerver `dns server 1 resolve-domains corp.lab` sort küld → a `show State:/Network/Service/macvpn-<azonosító>-match/DNS` `SupplementalMatchDomains` listájában ott a `corp.lab`; `ps -ww -o args= -p $(pgrep -x openvpn)` → benne `--dns-updown`
 
+## Felügyelt konfigurációk (felügyelt mappa, 2026-12-09; macOS, Windows, Linux)
+
+A rendszergazda által a felügyelt mappába másolt konfigurációk (a terv: `docs/superpowers/plans/2026-12-09-managed-folder.md`, 11. feladat; a specifikáció: `docs/superpowers/specs/2026-12-09-managed-folder-design.md`; az útmutatók: [MacVPN](user-guide.hu.md#17-felügyelt-konfigurációk-rendszergazdáknak), [WinVPN](winvpn-user-guide.hu.md#17-felügyelt-konfigurációk-rendszergazdáknak), [LinVPN](linvpn-user-guide.hu.md#11-felügyelt-konfigurációk-rendszergazdáknak)). A mappa: macOS `/Library/Application Support/MacVPN/Managed`, Windows `C:\ProgramData\WinVPN-Managed`, Linux `/etc/linvpn/managed`. A mappa létrehozása és a fájlok másolása rendszergazdai (root) jog; a teszt felhasználója `<felhasználó>`, a második felhasználó `<másik>`. A kártya: Kapcsolatok ablak → **Csapatkatalógusok** → **Felügyelt konfigurációk**. Ahol nincs „macOS:”, „Windows:” vagy „Linux:” jelölés, ott mindhárom rendszeren ellenőrizd. Valódi tartomány-, gép- és felhasználónevet ne írj a jegyzetekbe.
+
+### Mappa és jogosultságok
+- [ ] Windows: friss MSI-telepítés után `icacls.exe C:\ProgramData\WinVPN-Managed` → csak `NT AUTHORITY\SYSTEM:(OI)(CI)(F)`, `BUILTIN\Administrators:(OI)(CI)(F)`, `BUILTIN\Users:(OI)(CI)(RX)`, öröklés nélkül; a tulajdonos (`Get-Acl C:\ProgramData\WinVPN-Managed | Select Owner`) `NT AUTHORITY\SYSTEM`; a `C:\ProgramData\WinVPN\service.log`-ban egyszer „WinVPN-Managed created”
+- [ ] Windows: a WinVPN szolgáltatás újraindítása (`Restart-Service WinVPN`) a meglévő, rendben lévő mappához nem nyúl, a `service.log`-ba nem ír semmit
+- [ ] Windows: a mappa törlése után egy rendszergazda **kézzel** hozza létre (`mkdir C:\ProgramData\WinVPN-Managed`), és bemásol egy jó `.ovpn`-t → a szolgáltatás újraindítása után a `service.log`-ban „WinVPN-Managed has unsafe permissions; managed configs are ignored”; a kártyán **Állapot: Kihagyva: nem biztonságos jogosultságok**, a hibalistában **WinVPN-Managed: Kihagyva: nem csak rendszergazda módosíthatja**; kapcsolat nem jön létre. Az útmutató `icacls.exe … /inheritance:r …` és `/setowner` sora után **Szinkronizálás most** → **Használatban**, a kapcsolat megjelenik
+- [ ] macOS: mappa nélkül a kártya helyén egy sor: **Ezen a gépen nincs felügyelt mappa**. Az útmutató `sudo mkdir -p` / `chown root:wheel` / `chmod 755` sorai után **Szinkronizálás most** → a kártyán **Mappa** az útvonal, **Saját mappa** a `…/Managed/<felhasználó>`, **Állapot: Használatban**, **Kapcsolatok** 0; a kapcsolatlistában nincs **Felügyelt** mappa
+- [ ] Linux: a `.deb` telepítése után `ls -ld /etc/linvpn/managed` → `drwxr-xr-x root root`; a kártyán **Állapot: Használatban**, **Kapcsolatok** 0, a kapcsolatlistában nincs **Felügyelt** mappa; `sudo apt remove linvpn` üres mappánál eltávolítja, nem üresnél megtartja
+
+### Közös és saját fájl
+- [ ] Egy jó `Office.ovpn` a mappába (macOS/Linux `root:wheel`/`root:root 0644`) → 2 mp-en belül megjelenik a **Felügyelt** mappa az „Office” kapcsolattal, **Felügyelt** jelvénnyel (súgószöveg: **A szervezeted kezeli**); a kártyán **Használatban**, **Legutóbbi szinkronizálás** most, **Kapcsolatok** 1
+- [ ] A kapcsolat csak olvasható: a szerkesztőben **A szervezeted kezeli**, a mezők tiltva; nem nevezhető át, nem húzható, nem törölhető; a **Másolat saját kapcsolatként…** szerkeszthető másolatot ad
+- [ ] Egy `auth-user-pass creds.txt` sort tartalmazó konfiguráció (a `creds.txt` mellette) → az első csatlakozáskor felhasználónevet és jelszót kér (a `creds.txt` tartalmát nem használja); **Mentés a széfbe** után a második csatlakozás nem kérdez
+- [ ] Egy `management 127.0.0.1 7505` sort tartalmazó konfiguráció → importálva a sor megjegyzés (a szerkesztőben látszik), és csatlakozik
+- [ ] Saját fájl: `Managed/<felhasználó>/Company.ovpn` (macOS: a `chmod +a` sorral; Windows: az útmutató `icacls.exe` sorával; Linux: `root:<felhasználó> 0750` / `0640`) → a `<felhasználó>` látja a „Company” kapcsolatot, és csatlakozik vele
+- [ ] **Más felhasználó mappája láthatatlan:** `<másik>` bejelentkezve → csak az „Office” látszik, a „Company” nem; a `<másik>` felhasználó nem tudja olvasni a `Managed/<felhasználó>/Company.ovpn` fájlt (macOS/Linux: `cat` → „Permission denied”; Windows: `Get-Content` → hozzáférés megtagadva)
+- [ ] macOS: `ls -le "/Library/Application Support/MacVPN/Managed/<felhasználó>"` → a fájlnál `inherited allow read`; egy `mv`-vel áthelyezett fájl nem olvasható a `<felhasználó>` számára (a hibalistában **A fájl nem olvasható**), a `chmod +a` sor után igen
+
+### Változás, törlés, hibás fájl
+- [ ] Az `Office.ovpn` módosítása (például más `remote`) → 2 mp-en belül a kapcsolat konfigurációja frissül; a kitűzés, a sorrend és a mentett jelszó megmarad
+- [ ] Ugyanez **csatlakozott** kapcsolattal → a kapcsolat fennmarad; a következő csatlakozás már az új konfigurációt használja
+- [ ] Több fájl egyszerre másolva (például 5 fájl egy paranccsal) → egyetlen szinkronizálás: a kapcsolatok egyszerre jelennek meg (terminálból indított appnál a kimenetben egyetlen „managed folder: sync …” sor)
+- [ ] **Törlés csatlakozás közben:** az `Office.ovpn` törlése, miközben az „Office” csatlakozva van → a kapcsolat fennmarad, mellette **Removed from the managed folder — disappears after you disconnect** / **Törölve a felügyelt mappából — a bontás után eltűnik**; bontás után eltűnik; az utolsó felügyelt kapcsolattal a **Felügyelt** mappa is eltűnik
+- [ ] Az egész mappa törlése (vagy kiürítése) → minden felügyelt kapcsolat és a **Felügyelt** mappa eltűnik
+- [ ] **Hibás fájl:** egy `Broken.ovpn` tiltott direktívával (például `up /tmp/x.sh`) és egy 1 MB-nál nagyobb `Big.ovpn` → a kártya hibalistájában **Broken.ovpn: …** és **Big.ovpn: The file is larger than 1 MB**; a többi fájl kapcsolata ettől frissül; egy korábban jó, majd elrontott fájl kapcsolata változatlanul megmarad
+- [ ] Csak `.ovpn`, `.conf`, `.sstp`: egy `notes.txt`, egy `.hidden.ovpn` és egy `sub/deeper.ovpn` → egyik sem jelenik meg, és a hibalistában sincsenek
+- [ ] **A kártya nyitva marad:** a kártya nyitva, közben egy hibás fájl kerül a mappába → a kártya magától frissül, a hibalistában megjelenik a fájl (a **Szinkronizálás most** megnyomása nélkül); ugyanez egy nem megbízható fájllal (macOS/Linux: `sudo install -m 666 Office.ovpn "<a felügyelt mappa>/Bad.ovpn"`; Windows: a fájl bemásolása után `icacls.exe "C:\ProgramData\WinVPN-Managed\Bad.ovpn" /grant "*S-1-5-32-545:(M)"`) → **Bad.ovpn: Kihagyva: nem csak rendszergazda módosíthatja** magától megjelenik; a mappa jogosultságának elrontásával (macOS/Linux: `sudo chmod 777` a mappán) → **Állapot: Kihagyva: nem biztonságos jogosultságok** magától megjelenik; a jogosultság visszaállítása után **Használatban**
+
+### Nem megbízható mappa
+- [ ] macOS/Linux: `sudo chmod 775` (vagy `777`) a felügyelt mappán → **Állapot: Kihagyva: nem biztonságos jogosultságok**, a hibalistában a mappa neve; a meglévő felügyelt kapcsolatok megmaradnak, új fájl nem kerül be; `chmod 755` után **Szinkronizálás most** → minden szinkronizálódik
+- [ ] macOS: `sudo chmod +a "<felhasználó> allow write" "<a felügyelt mappa>"` → nem megbízható; `sudo chmod -N` után újra rendben
+- [ ] macOS/Linux: a felhasználói almappa `chmod 770`-nel → a hibalistában az almappa neve; a közös fájlok szinkronizálódnak; a felhasználó saját felügyelt kapcsolatai megmaradnak
+- [ ] Egy szimbolikus link `Managed/<felhasználó>` néven (macOS/Linux `ln -s`; Windows csomópont: `mklink /J`) → semmi nem változik, a hibalistában a link neve; **Állapot: Nem olvasható**
+
+### Szinkronizálási alkalmak
+- [ ] Zárolt széf mellett egy új fájl a mappába → semmi nem változik; feloldás után azonnal megjelenik
+- [ ] A mappa törlése, majd az app futása közben újra létrehozása → a következő ébredés (alvás után) vagy a **Szinkronizálás most** beolvassa, és onnantól a változásokat is követi
+- [ ] Biztonsági mentés visszaállítása egy másik gépen, amelyen nincs felügyelt mappa → a visszaállított felügyelt kapcsolatok és a **Felügyelt** mappa eltűnnek
+
+### Nyelv
+- [ ] A **Felügyelt** gyökérmappa és a jelvény angolul **Managed**, magyarul **Felügyelt** (a mappanév a listában és a menüben / popoverben / panelen is); a kártya címe **Managed configs** / **Felügyelt konfigurációk**, a gomb **Sync now** / **Szinkronizálás most**
+- [ ] Nyelvváltás (Beállítások → Nyelv) nyitott kártyával, egy hibás fájllal a mappában → a hibalista szövege (például **The file is larger than 1 MB** ↔ **A fájl nagyobb 1 MB-nál**) és az **Állapot** sora újraindítás nélkül átvált az új nyelvre
+
+### Csoportházirend (Windows, csak ha van tartományba léptetett gép)
+- [ ] GPO: **User Configuration → Preferences → Windows Settings → Files**, forrás `\\server\share\vpn\%LogonUser%.ovpn`, cél `C:\ProgramData\WinVPN-Managed\%LogonUser%\Company.ovpn`, **Replace**, a **Run in logged-on user's security context** kikapcsolva; a megosztás a `Domain Computers` számára olvasható → `<felhasználó>` bejelentkezése (vagy `gpupdate /force` és ki-bejelentkezés) után a fájl a helyén, a WinVPN-ben megjelenik a „Company”
+- [ ] Ugyanebben a GPO-ban az útmutató azonnali feladata (`icacls.exe`, `NT AUTHORITY\System`) → `icacls.exe C:\ProgramData\WinVPN-Managed\<felhasználó>` csak SYSTEM, Administrators és `<TARTOMÁNY>\<felhasználó>` bejegyzést mutat; a `<másik>` nem olvassa a fájlt
+- [ ] Intune (ha van): az útmutató platformszkriptje SYSTEM-ként → ugyanez az eredmény
+
+## VPN a bejelentkezés előtt (WinVPN, 2026-12-09)
+
+A Windows bejelentkezési képernyőjén indított VPN (a terv: `docs/superpowers/plans/2026-12-09-win-prelogon.md`; a specifikáció: `docs/superpowers/specs/2026-12-09-win-prelogon-design.md`; az útmutató: [WinVPN 18.](winvpn-user-guide.hu.md#18-vpn-a-bejelentkezés-előtt-rendszergazdáknak)). A telepítés, a mappa és a fájlok rendszergazdai lépések. A csempe **csak újraindítás után** (vagy ha mindenki kijelentkezett) látszik, ezért minden tételt újraindítás után kezdj, a gép valódi bejelentkezési képernyőjén (a konzolon, nem SSH-n és nem RDP-n). Kell egy `Office.ovpn` felhasználónévvel és jelszóval, egy `Mfa.ovpn` `static-challenge` sorral, és ha van, egy dinamikus kihívást (MFA-kódot) kérő szerver (a labor). A nyomon követéshez: `C:\ProgramData\WinVPN\service.log` (`pre-logon:` sorok). Valódi címet, tartomány- és felhasználónevet ne írj a jegyzetekbe.
+
+### Telepítés és mappa
+- [ ] Első telepítés: `msiexec.exe /i WinVPN-<verzió>-x64.msi PRELOGON=1` → létezik a `C:\Program Files\WinVPN\WinVPNPLAP.dll`; `reg.exe query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\PLAP Providers\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}"` és `reg.exe query "HKLM\SOFTWARE\Classes\CLSID\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}\InprocServer32"` megvan (a DLL útvonala, `ThreadingModel` `Apartment`)
+- [ ] A szolgáltatás (újra)indítása után `icacls.exe C:\ProgramData\WinVPN-Managed\prelogon` → csak `NT AUTHORITY\SYSTEM:(OI)(CI)(F)` és `BUILTIN\Administrators:(OI)(CI)(F)`, öröklés nélkül, Users nincs benne; a tulajdonos SYSTEM (`dir /q`)
+- [ ] `PRELOGON=1` nélküli telepítésnél nincs DLL és nincs regisztráció; újraindítás után a bejelentkezési képernyőn nincs **WinVPN bejelentkezés előtti VPN** csempe (és nincs **Hálózati bejelentkezés** gomb, ha más szolgáltató sincs)
+- [ ] Már telepített WinVPN-re `msiexec.exe /i WinVPN-<verzió>-x64.msi ADDLOCAL=ALL` → a DLL és a regisztráció megjelenik; egy későbbi frissítés (a WinVPN saját frissítése is) megtartja
+- [ ] Korábbi, pre-logon nélkül telepített verzió (amelyben már van `PreLogon` funkció, de ki volt kapcsolva) → újabb MSI `PRELOGON=1`-gyel: a DLL nem kerül fel (a MigrateFeatureStates megtartja a kikapcsolt állapotot); ugyanez `ADDLOCAL=ALL`-lal: igen (a DLL és a regisztráció megjelenik)
+- [ ] Üres `prelogon` mappánál újraindítás után nincs csempe (a Windows elrejti a szolgáltatót)
+
+### Csatlakozás a bejelentkezési képernyőn
+- [ ] Az `Office.ovpn` a mappában, újraindítás → **Hálózati bejelentkezés** (jobbra lent; ha a Windows másképp nevezi, javítsd mindkét útmutató 18.4 pontját) → a csempék rövid **A bejelentkezés előtti kapcsolatok betöltése…** után **maguktól** megjelennek, kattintás és újranyitás nélkül (AgileReference / `CredentialsChanged`)
+- [ ] Az „Office” csempén felhasználónév- és jelszómező, a fókusz az első mezőn; jó adatokkal a nyíl → **Csatlakozás…**, majd **Csatlakozva. Most már bejelentkezhetsz a Windowsba.**, és a Windows **magától visszatér a bejelentkezési csempékhez** (`CPGSR_NO_CREDENTIAL_FINISHED`); a `service.log`-ban `pre-logon: Office up`
+- [ ] **Rossz jelszó** → a csempén az OpenVPN hitelesítési hibája, a mezők szerkeszthetők maradnak, jó jelszóval újrapróbálva csatlakozik; a Windows nem akad meg
+- [ ] **MFA, statikus kihívás:** az „Mfa” csempén **Egyszer használatos kód** mező, a nyíl fölött a kihívás szövege; jó kóddal csatlakozik, rossz kóddal hibát ír, és újrapróbálható
+- [ ] **MFA, dinamikus kihívás** (ha van ilyen szerver): a nyíl után megjelenik az **Egyszer használatos kód** mező a szerver szövegével; **jó kód** és a nyíl → csatlakozik; **rossz kód** → a kódmező megmarad, előtte az elutasítás oka, új kóddal folytatható; a kód beírására várás nem számít bele a 60 mp-be
+- [ ] **Mégse** egy lassan felépülő kapcsolat közben (nem válaszoló szerver) → **Megszakítva**, a csempe újra használható, a `service.log`-ban nem marad futó kapcsolat; ha nem nyomod meg, 60 mp után **A csatlakozási kísérlet túllépte az időkorlátot**
+- [ ] **Második csempe:** amíg az „Office” kapcsolat fut, egy másik konfiguráció csempéje ezt írja: **Már fut egy bejelentkezés előtti kapcsolat. A nyílra kattintva bonthatod.**; a csempék közti váltás és a csempe kiválasztása nem bontja az első kapcsolatot (az „Office” tovább fut, a `service.log` nem ír bontást); csak a nyíl bontja
+- [ ] Futó kapcsolatnál az „Office” csempéje: **Csatlakozva. Most már bejelentkezhetsz a Windowsba. A nyílra kattintva bonthatod.**; a nyíl → **Bontás…**, majd **A bejelentkezés előtti kapcsolat bontva**
+- [ ] **Későn induló szolgáltatás:** `sc.exe config WinVPN start= delayed-auto` (rendszergazdaként), újraindítás, azonnal **Hálózati bejelentkezés** → előbb **A WinVPN szolgáltatás nem érhető el** (vagy a betöltés), majd a szolgáltatás elindulása után a csempe magától frissül, vagy a bejelentkezési képernyőre visszalépve és újra megnyitva megjelennek a konfigurációk; a jelszavas bejelentkezés közben is működik. Utána `sc.exe config WinVPN start= auto`
+- [ ] Leállított szolgáltatásnál (`sc.exe stop WinVPN`, majd kijelentkezés) → egyetlen információs csempe: **A WinVPN szolgáltatás nem érhető el**, nyíl nélkül; a jelszavas bejelentkezés működik
+
+### Átadás bejelentkezéskor
+- [ ] Csatlakozás után bejelentkezés → a `service.log`-ban `pre-logon connection handed over to the signed-in user`; a WinVPN-ben a mappák fölött egy „Office” sor **Bejelentkezés előtti** típussal, **Csatlakozva**; a Kapcsolatok ablakban a részletei: állapot, forgalom, napló, a **A Windows bejelentkezési képernyőjén indult. Itt nem szerkeszthető, de bonthatod.** szöveg, szerkesztés nincs
+- [ ] A sor **Bontás** gombja (és a felugró ablak kapcsolója) bontja a kapcsolatot, a sor eltűnik; a felugró ablakból nem lehet újra csatlakoztatni
+- [ ] Tartományba léptetett gépen (ha van): VPN nélkül elérhetetlen tartományvezérlővel a tartományi bejelentkezés a VPN felépítése után sikerül
+- [ ] Átadás után **kijelentkezés** → a kapcsolat bomlik (`service.log`); újra bejelentkezve nincs **Bejelentkezés előtti** sor
+- [ ] Egy második felhasználó (felhasználóváltással bejelentkezve) nem kapja meg és nem látja az első felhasználónak átadott kapcsolatot
+
+### Hibás mappa és fájl
+- [ ] `icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /grant "*S-1-5-32-545:(OI)(CI)R"` (Users olvashatja), újraindítás → egyetlen információs csempe: **A bejelentkezés előtti mappa jogosultságai nem biztonságosak**, konfiguráció nincs; a jog visszavonása (`/remove:g "*S-1-5-32-545"`) és újraindítás után az „Office” újra választható
+- [ ] Egy `Home.ovpn` a saját Letöltések mappából **áthelyezve** (`Move-Item`) a `prelogon` mappába → újraindítás után a „Home” nem jelenik meg, az „Office” igen; a `service.log` `pre-logon: Home.ovpn: …` sora megmondja, miért; `icacls.exe …\Home.ovpn /reset` és `/setowner "*S-1-5-32-544"` után a „Home” is megjelenik
+- [ ] Egy WireGuard `.conf` és egy `script-security 2` sort tartalmazó `.ovpn` a mappában → egyik sem jelenik meg a csempén (ott nincs róluk üzenet); a `service.log` megnevezi az okot (**A bejelentkezési képernyőn csak OpenVPN-configok használhatók**, **A bejelentkezési képernyőn nem engedélyezett: script-security**, angol Windowson angolul)
+- [ ] Egy `prelogon` nevű Windows-felhasználó bejelentkezve → a **Felügyelt** kapcsolatai között nincsenek a `prelogon` mappa fájljai
+
+### Eltávolítás
+- [ ] `msiexec.exe /i WinVPN-<verzió>-x64.msi REMOVE=PreLogon` → a `CLSID\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}` és a `PLAP Providers\{…}` kulcs törölve; a WinVPN maga megmarad; újraindítás után nincs csempe, és a DLL sincs meg (ha használatban volt, a Windows újraindítás után törli)
+- [ ] A WinVPN eltávolítása (`PRELOGON=1`-gyel telepítve) → a két regisztrációs kulcs és (újraindítás után) a DLL is eltűnik; nincs csempe
+
 ## Élő átjárók: UniFi, pfSense, OPNsense (2026-10-29, macOS és Windows)
 
 Valódi átjárón, amelyhez van admin-hozzáférés (a lépések: `docs/how-to.hu.md` 24. és `docs/winvpn-how-to.hu.md` 27. szakasz; a formátumokat a `Tests/Fixtures/{unifi,pfsense,opnsense}/` fixture-ök és a `vendor_profiles` tesztek már lefedik, itt a valódi kapcsolat a kérdés). Ahol nincs „macOS:” vagy „Windows:” jelölés, mindkettőn ellenőrizd. A kliens egy másik hálózaton legyen (pl. telefonos hotspot), ne az átjáró LAN-ján. Átjáró, firmware / UniFi Network **verzió: ___**
@@ -359,7 +450,7 @@ Előfeltétel: a kiadott `WinVPN-2.0.0-x64.msi`; egy rendszergazdai fiók, egy n
 
 ### Az admin teszthalmaz
 
-- [ ] (automatikus: CI `windows-admin` job, a telepített x64 MSI-vel; kézzel csak ha az a job nem volt zöld) Emelt Git Bashben a 2.0.0-s forrással: `cargo test --locked -p macvpn-helper --test service_admin --test wireguard_admin --test openvpn_installed --test openvpn_e2e -- --ignored --test-threads=1` és `cargo test --locked -p macvpn-winsys --test service_pipe --test cert_store_admin --test nrpt_admin -- --ignored` → mind zöld (a `cert_store_admin` a teszt-CA-t a gép Root tárolójába teszi csak szerver- és klienshitelesítésre, majd eltávolítja; az `nrpt_admin` NRPT-szabályokat ír, listáz és töröl egy eldobható `HKLM\SOFTWARE` kulcs alatt, és kéri a DNS-kliens házirendjének újraolvasását)
+- [ ] (automatikus: CI `windows-admin` job, a telepített x64 MSI-vel; kézzel csak ha az a job nem volt zöld) Emelt Git Bashben a 2.0.0-s forrással: `cargo test --locked -p macvpn-helper --test service_admin --test wireguard_admin --test openvpn_installed --test openvpn_e2e -- --ignored --test-threads=1` és `cargo test --locked -p macvpn-winsys --test service_pipe --test cert_store_admin --test nrpt_admin -- --ignored`, valamint `PRELOGON=1`-gyel telepített MSI mellett `cargo test --locked -p macvpn-plap --test registration_admin -- --ignored --test-threads=1` → mind zöld (a `cert_store_admin` a teszt-CA-t a gép Root tárolójába teszi csak szerver- és klienshitelesítésre, majd eltávolítja; az `nrpt_admin` NRPT-szabályokat ír, listáz és töröl egy eldobható `HKLM\SOFTWARE` kulcs alatt, és kéri a DNS-kliens házirendjének újraolvasását)
 
 ### OpenVPN telepítése és frissítése
 

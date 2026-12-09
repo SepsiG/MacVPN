@@ -23,6 +23,13 @@
 #      exactly INSTALLDIR_SDDL (protected, admins only can change it), LockPermissions is empty; no downgrade (P2-L2:
 #      the Upgrade rows of allowDowngrades false, same version still upgraded, and the launch condition); the WebView2
 #      bootstrapper embedded (P2-L1: InvokeBootstrapper from the Binary table, signed by Microsoft Corporation)
+#   3c. the pre-logon provider (pre-logon plan, Task 17): macvpn-plap's release WinVPNPLAP.dll, next to the service in
+#      the optional feature PreLogon (Level 1000; on with PRELOGON=1 at a first install or over 2.1.16 and older, else
+#      with ADDLOCAL=ALL: on a major upgrade the Upgrade row's migrate-features bit carries an installed version's
+#      Absent PreLogon over PRELOGON=1). Gated before `tauri build` and again unpacked from the MSI (byte for byte the built one): its
+#      PE machine, exactly the two COM exports (the export table), no debug-only code (the test pipe switch), exactly
+#      the pinned DLL imports. The MSI's Feature, Condition and FeatureComponents rows, the DLL's component (64-bit)
+#      and its four registry rows (the COM class and the PLAP Providers key) are checked row for row
 #   4. the MSI: renamed to the update asset name; its tables read without installing (scripts/msi-query.ps1):
 #      ProductVersion, the fixed UpgradeCode, the Start-menu shortcut carrying the AppUserModelID local.winvpn (the
 #      toasts need it), the file associations (.ovpn, .sstp and .macvpncatalog as default, .conf only under "Open
@@ -38,8 +45,8 @@
 #   scripts/build-msi.sh --check-msi-rows WHAT ROWS-FILE [ARGS]
 #                                           only one MSI table gate (check_msi_rows) on rows in a file, then exit
 #                                           (scripts/test-build-msi.sh; runs on any OS)
-#   scripts/build-msi.sh --service-fragment TEMPLATE SERVICE_EXE WIREGUARD_DLL OUT
-#                                           only the service fragment: writes OUT from TEMPLATE with the two
+#   scripts/build-msi.sh --service-fragment TEMPLATE SERVICE_EXE WIREGUARD_DLL PLAP_DLL OUT
+#                                           only the service fragment: writes OUT from TEMPLATE with the three
 #                                           absolute Windows paths, prints the `tauri build --config` JSON that adds
 #                                           it, then exits (scripts/test-build-msi.sh; runs on any OS)
 #
@@ -62,8 +69,8 @@ FRAGMENT_ONLY=()
 CHECK_ROWS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --service-fragment) [ $# -ge 5 ] || die "--service-fragment needs TEMPLATE SERVICE_EXE WIREGUARD_DLL OUT"
-                        FRAGMENT_ONLY=("$2" "$3" "$4" "$5"); shift 4 ;;
+    --service-fragment) [ $# -ge 6 ] || die "--service-fragment needs TEMPLATE SERVICE_EXE WIREGUARD_DLL PLAP_DLL OUT"
+                        FRAGMENT_ONLY=("$2" "$3" "$4" "$5" "$6"); shift 5 ;;
     --arch) [ $# -ge 2 ] || die "--arch needs x64, arm64 or both"
             case "$2" in x64|arm64) ARCHES=("$2") ;; both) ;; *) die "--arch needs x64, arm64 or both" ;; esac; shift ;;
     --write-baseline) WRITE_BASELINE=1 ;;
@@ -75,21 +82,24 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# The service fragment: TEMPLATE with @SERVICE_EXE@ and @WIREGUARD_DLL@ replaced by absolute Windows paths (drive
-# letter, then only letters, digits, space, backslash, '.', '_' and '-': nothing XML or sed would read), written to
-# OUT; refused when a placeholder is left or a path did not land exactly once.
-render_service_wxs() { # TEMPLATE, SERVICE_EXE, WIREGUARD_DLL, OUT
-  local path re='^[A-Za-z]:[\\][A-Za-z0-9 ._\\-]+$' esc_exe esc_dll
-  for path in "$2" "$3"; do
+# The service fragment: TEMPLATE with @SERVICE_EXE@, @WIREGUARD_DLL@ and @PLAP_DLL@ replaced by absolute Windows
+# paths (drive letter, then only letters, digits, space, backslash, '.', '_' and '-': nothing XML or sed would read),
+# written to OUT; refused when a placeholder is left or a path did not land exactly once.
+render_service_wxs() { # TEMPLATE, SERVICE_EXE, WIREGUARD_DLL, PLAP_DLL, OUT
+  local path re='^[A-Za-z]:[\\][A-Za-z0-9 ._\\-]+$' esc_exe esc_dll esc_plap
+  for path in "$2" "$3" "$4"; do
     [[ "$path" =~ $re ]] || die "service fragment: not an absolute Windows path of plain characters: $path"
   done
   [ -f "$1" ] || die "service fragment: $1 is missing"
   esc_exe="$(printf '%s' "$2" | sed 's/\\/\\\\/g')"
   esc_dll="$(printf '%s' "$3" | sed 's/\\/\\\\/g')"
-  sed -e "s|@SERVICE_EXE@|$esc_exe|g" -e "s|@WIREGUARD_DLL@|$esc_dll|g" "$1" >"$4" || die "service fragment: cannot write $4"
-  if grep -qE '@[A-Za-z0-9_]+@' "$4"; then die "service fragment: a placeholder is left in $4"; fi
-  [ "$(grep -cF "Source=\"$2\"" "$4")" = 1 ] || die "service fragment: the service exe's Source is not in $4 exactly once"
-  [ "$(grep -cF "Source=\"$3\"" "$4")" = 1 ] || die "service fragment: wireguard.dll's Source is not in $4 exactly once"
+  esc_plap="$(printf '%s' "$4" | sed 's/\\/\\\\/g')"
+  sed -e "s|@SERVICE_EXE@|$esc_exe|g" -e "s|@WIREGUARD_DLL@|$esc_dll|g" -e "s|@PLAP_DLL@|$esc_plap|g" "$1" >"$5" \
+    || die "service fragment: cannot write $5"
+  if grep -qE '@[A-Za-z0-9_]+@' "$5"; then die "service fragment: a placeholder is left in $5"; fi
+  [ "$(grep -cF "Source=\"$2\"" "$5")" = 1 ] || die "service fragment: the service exe's Source is not in $5 exactly once"
+  [ "$(grep -cF "Source=\"$3\"" "$5")" = 1 ] || die "service fragment: wireguard.dll's Source is not in $5 exactly once"
+  [ "$(grep -cF "Source=\"$4\"" "$5")" = 1 ] || die "service fragment: the pre-logon DLL's Source is not in $5 exactly once"
 }
 # The `tauri build --config` JSON (a JSON merge patch) that adds the fragment (a Windows path) and its component
 # group; the patch replaces arrays whole, so tauri.windows.conf.json's own fragment paths come first.
@@ -126,6 +136,9 @@ INSTALLDIR_SDDL='D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;O
 #              (which resolves the folders); FindRelatedProducts before LaunchConditions
 #   welcome    ControlEvent of WelcomeDlg's Next, NewDialog (Argument, Condition, Ordering): the last one, alone at
 #              its Ordering, is VerifyReadyDlg with the condition 1 (no folder dialog)
+#   plap-component  the WinVPNPLAPDll Component row (Directory_, KeyPath, Attributes): INSTALLDIR, the DLL its key
+#              path, bit 256 (msidbComponentAttributes64bit) set: its COM class and PLAP Providers key are written into
+#              the 64-bit registry view, the one LogonUI reads (on x64 and arm64 alike)
 check_msi_rows() { # WHAT, ROWS-FILE, [ARGS]
   local what="$1" text want got
   [ -f "$2" ] || die "$2 is missing"
@@ -169,6 +182,12 @@ check_msi_rows() { # WHAT, ROWS-FILE, [ARGS]
         || die "WelcomeDlg's Next does not end in VerifyReadyDlg: $(tr '\t\n' ' ;' <<<"$text") (the folder dialog must not be offered)"
       echo "  WelcomeDlg Next: VerifyReadyDlg (no folder dialog)"
       ;;
+    plap-component)
+      awk -F'\t' 'NR == 1 && NF == 3 && $1 == "INSTALLDIR" && $2 == "WinVPNPLAPDll" && $3 ~ /^[0-9]+$/ \
+          && int($3 / 256) % 2 == 1 { ok = 1 } END { exit (ok && NR == 1) ? 0 : 1 }' <<<"$text" \
+        || die "the pre-logon DLL's component is '$(tr '\t\n' ' ;' <<<"$text")', expected INSTALLDIR, key path WinVPNPLAPDll, 64-bit (Attributes with bit 256)"
+      echo "  the pre-logon DLL's component: INSTALLDIR, its own key path, 64-bit (Attributes $(cut -f3 <<<"$text"))"
+      ;;
     *) die "unknown MSI table check: $what" ;;
   esac
 }
@@ -179,7 +198,7 @@ fi
 
 if [ ${#FRAGMENT_ONLY[@]} -gt 0 ]; then
   render_service_wxs "${FRAGMENT_ONLY[@]}"
-  wix_config "${FRAGMENT_ONLY[3]}"
+  wix_config "${FRAGMENT_ONLY[4]}"
   exit 0
 fi
 
@@ -351,6 +370,48 @@ SERVICE_IMPORTS=(
 SERVICE_DEBUG_MARKERS=(MACVPN_SANDBOX_HOME MACVPN_SMOKE --fake-engine --fake-openvpn --existing-data --wireguard-dll
   --wireguard-updates --wireguard-floor WinVPN-test- console-detect winvpn-fake)
 
+# The DLLs WinVPNPLAP.dll imports (pe-imports.mjs, lower case), exactly, for both architectures: pinned from the first
+# MSI build of the pre-logon plan (Task 17, 2026-12-09; a new import is a review question). It runs inside
+# LogonUI.exe: system DLLs only, nothing WinVPN ships, no crypto library, no SQLite, never vcruntime140.dll (Windows
+# does not ship it: crates/plap/build.rs links the VC runtime statically, as for the service).
+PLAP_IMPORTS=(
+  advapi32.dll
+  api-ms-win-core-synch-l1-2-0.dll
+  api-ms-win-crt-heap-l1-1-0.dll
+  api-ms-win-crt-runtime-l1-1-0.dll
+  api-ms-win-crt-string-l1-1-0.dll
+  combase.dll
+  kernel32.dll
+  ntdll.dll
+  ole32.dll
+  oleaut32.dll
+  shlwapi.dll
+)
+# The names WinVPNPLAP.dll exports (pe-imports.mjs --exports), exactly: the two entry points of an in-process COM
+# server, nothing else (no DllRegisterServer: the MSI registers it).
+PLAP_EXPORTS=(DllCanUnloadNow DllGetClassObject)
+# Strings only the debug DLL has: the tests' console pipe switch (crates/plap/src/client.rs).
+PLAP_DEBUG_MARKERS=(WinVPN-test- use_test_pipe)
+
+# The release gates on a WinVPNPLAP.dll (the built one, then the one unpacked from the MSI): its machine, the two COM
+# exports, no debug-only code, exactly the pinned imports. Arguments: the DLL, the architecture.
+gate_plap_dll() { # DLL, arch
+  local arch="$2" MACHINE marker got want
+  MACHINE="$(node scripts/pe-imports.mjs --machine "$1")"
+  case "$arch:$MACHINE" in x64:8664|arm64:aa64) ;; *) die "$1 is not an $arch binary (machine 0x$MACHINE)" ;; esac
+  got="$(node scripts/pe-imports.mjs --exports "$1" | tr -d '\r')" || die "$1: the export table could not be read"
+  want="$(printf '%s\n' "${PLAP_EXPORTS[@]}")"
+  [ "$got" = "$want" ] || die "$1 exports $(tr '\n' ' ' <<<"$got"), pinned: $(tr '\n' ' ' <<<"$want")"
+  for marker in "${PLAP_DEBUG_MARKERS[@]}"; do
+    if LC_ALL=C grep -a -q -F -e "$marker" "$1"; then die "the pre-logon DLL $1 contains '$marker' (debug-only)"; fi
+  done
+  got="$(node scripts/pe-imports.mjs "$1" | tr -d '\r')"
+  [ -n "$got" ] || die "$1: the import table could not be read"
+  want="$(printf '%s\n' "${PLAP_IMPORTS[@]}")"
+  [ "$got" = "$want" ] || die "$1 imports $(tr '\n' ' ' <<<"$got"), pinned: $(tr '\n' ' ' <<<"$want")"
+  echo "  WinVPNPLAP.dll ($arch): machine 0x$MACHINE, exports DllGetClassObject and DllCanUnloadNow, no debug-only code, $(wc -c <"$1" | tr -d ' ') bytes, imports: $(tr '\n' ' ' <<<"$got")"
+}
+
 # The release gates on a WinVPNService.exe (the built one, then the one unpacked from the MSI). Arguments: the
 # exe, the architecture.
 gate_service_exe() { # EXE, arch
@@ -438,8 +499,15 @@ for arch in "${ARCHES[@]}"; do
   cp "$WG_DLL" "$FRAG_DIR/files/wireguard.dll"
   gate_service_exe "$FRAG_DIR/files/WinVPNService.exe" "$arch"
   gate_wireguard_dll "$FRAG_DIR/files/wireguard.dll" "$arch"
+  step "the pre-logon provider ($arch)"
+  cargo build --release --locked -p macvpn-plap --lib --target "$TARGET"
+  PLAP_DLL="target/$TARGET/release/WinVPNPLAP.dll"
+  [ -f "$PLAP_DLL" ] || die "$PLAP_DLL is missing"
+  cp "$PLAP_DLL" "$FRAG_DIR/files/WinVPNPLAP.dll"
+  gate_plap_dll "$FRAG_DIR/files/WinVPNPLAP.dll" "$arch"
   render_service_wxs app/src-tauri/wix/service.wxs.in "$(cygpath -w "$PWD/$FRAG_DIR/files/WinVPNService.exe")" \
-    "$(cygpath -w "$PWD/$FRAG_DIR/files/wireguard.dll")" "$FRAG_DIR/service.wxs"
+    "$(cygpath -w "$PWD/$FRAG_DIR/files/wireguard.dll")" "$(cygpath -w "$PWD/$FRAG_DIR/files/WinVPNPLAP.dll")" \
+    "$FRAG_DIR/service.wxs"
   WIX_CONFIG="$(wix_config "$(cygpath -w "$PWD/$FRAG_DIR/service.wxs")")"
   echo "  $FRAG_DIR/service.wxs; --config $WIX_CONFIG"
   # The UI is built above; the Tauri CLI must not build it again. The npm script `tauri` sets its paths with the
@@ -539,6 +607,29 @@ for arch in "${ARCHES[@]}"; do
   [ "$got" = "$(printf 'WinVPNServiceExe\tINSTALLDIR\tWinVPNServiceExe\tWinVPNService.exe\nWireGuardDll\tINSTALLDIR\tWireGuardDll\twireguard.dll')" ] \
     || die "the MSI's service components are '$got'"
   echo "  WinVPNService.exe and wireguard.dll: INSTALLDIR, each its component's key path"
+
+  step "MSI: the pre-logon feature ($arch)"
+  # Its own root feature, off by default (Level 1000 is above the default INSTALLLEVEL 1), turned on by PRELOGON=1
+  # (the Condition row; a first install only: on a major upgrade MigrateFeatureStates keeps an installed version's
+  # Absent state) or ADDLOCAL=ALL; only it installs the DLL's component, which holds the COM class (the in-process
+  # server is the installed DLL, Apartment) and the PLAP Providers key (root 2: HKLM).
+  msi_expect "$MSI" "PreLogon feature" \
+    "SELECT \`Feature\`, \`Feature_Parent\`, \`Title\`, \`Level\` FROM \`Feature\` WHERE \`Feature\`='PreLogon'" \
+    "$(printf 'PreLogon\t\tPre-logon VPN\t1000')"
+  msi_expect "$MSI" "PreLogon condition" \
+    "SELECT \`Feature_\`, \`Level\`, \`Condition\` FROM \`Condition\`" \
+    "$(printf 'PreLogon\t1\tPRELOGON="1"')"
+  msi_expect "$MSI" "PreLogon components" \
+    "SELECT \`Feature_\`, \`Component_\` FROM \`FeatureComponents\` WHERE \`Component_\`='WinVPNPLAPDll'" \
+    "$(printf 'PreLogon\tWinVPNPLAPDll')"
+  msi_query "$MSI" "SELECT \`Component\`.\`Directory_\`, \`Component\`.\`KeyPath\`, \`Component\`.\`Attributes\` FROM \`Component\` WHERE \`Component\`.\`Component\`='WinVPNPLAPDll'" \
+    >"$OUT/rows-$arch.txt" || die "the MSI's pre-logon component could not be read"
+  check_msi_rows plap-component "$OUT/rows-$arch.txt"
+  clsid='{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}'
+  plap="$(awk -F'\t' -v c="$clsid" 'index($2, c) { print $1 "\t" $2 "\t" $3 "\t" $4 }' <<<"$REGISTRY" | LC_ALL=C sort)"
+  [ "$plap" = "$(printf '2\tSoftware\\Classes\\CLSID\\%s\t\tWinVPN Pre-logon Provider\n2\tSoftware\\Classes\\CLSID\\%s\\InprocServer32\t\t[#WinVPNPLAPDll]\n2\tSoftware\\Classes\\CLSID\\%s\\InprocServer32\tThreadingModel\tApartment\n2\tSoftware\\Microsoft\\Windows\\CurrentVersion\\Authentication\\PLAP Providers\\%s\t\tWinVPN' "$clsid" "$clsid" "$clsid" "$clsid" | LC_ALL=C sort)" ] \
+    || die "the MSI's pre-logon registry rows are '$plap'"
+  echo "  PreLogon: off by default (1000), on with ADDLOCAL=ALL (or PRELOGON=1 at a first install); WinVPNPLAP.dll registered as a PLAP"
   # Custom actions: exactly the ones the Tauri template brings with this configuration, plus the service fragment's
   # SetINSTALLDIR (51: the install folder pinned to Program Files, P2-M2). LaunchApplication (210: the installed
   # WinVPN.exe, file key Path, after the install when the user ticks it); WixUIValidatePath and WixUIPrintEula (65:
@@ -637,14 +728,18 @@ for arch in "${ARCHES[@]}"; do
   # does not patch fragment files), which are cargo's mvpn.exe and the pinned DLL.
   SERVICE_IN_MSI="$(grep -m 1 '/WinVPNService.exe$' "$OUT/files-$arch.txt")" || die "the MSI has no WinVPNService.exe"
   DLL_IN_MSI="$(grep -m 1 '/wireguard.dll$' "$OUT/files-$arch.txt")" || die "the MSI has no wireguard.dll"
+  PLAP_IN_MSI="$(grep -m 1 '/WinVPNPLAP.dll$' "$OUT/files-$arch.txt")" || die "the MSI has no WinVPNPLAP.dll"
   [ "$(dirname "$SERVICE_IN_MSI")" = "$(dirname "$EXE_IN_MSI")" ] && [ "$(dirname "$DLL_IN_MSI")" = "$(dirname "$EXE_IN_MSI")" ] \
-    || die "WinVPNService.exe and wireguard.dll are not next to WinVPN.exe"
+    && [ "$(dirname "$PLAP_IN_MSI")" = "$(dirname "$EXE_IN_MSI")" ] \
+    || die "WinVPNService.exe, wireguard.dll and WinVPNPLAP.dll are not next to WinVPN.exe"
   gate_service_exe "$EXTRACT/$SERVICE_IN_MSI" "$arch"
   gate_wireguard_dll "$EXTRACT/$DLL_IN_MSI" "$arch"
   cmp -s "$EXTRACT/$SERVICE_IN_MSI" "$SERVICE_EXE" || die "the MSI's WinVPNService.exe is not the built $SERVICE_EXE"
   cmp -s "$EXTRACT/$SERVICE_IN_MSI" "$FRAG_DIR/files/WinVPNService.exe" || die "the MSI's WinVPNService.exe is not the gated copy"
   cmp -s "$EXTRACT/$DLL_IN_MSI" "$WG_DLL" || die "the MSI's wireguard.dll is not the pinned $WG_DLL"
-  echo "  WinVPNService.exe: the built $SERVICE_EXE; wireguard.dll: the pinned one"
+  gate_plap_dll "$EXTRACT/$PLAP_IN_MSI" "$arch"
+  cmp -s "$EXTRACT/$PLAP_IN_MSI" "$PLAP_DLL" || die "the MSI's WinVPNPLAP.dll is not the built $PLAP_DLL"
+  echo "  WinVPNService.exe: the built $SERVICE_EXE; wireguard.dll: the pinned one; WinVPNPLAP.dll: the built $PLAP_DLL"
   gate_webview2_bootstrapper "$DARK/Binary/MicrosoftEdgeWebview2Setup.exe"
   gate_exe "$EXTRACT/$EXE_IN_MSI" "$arch"
   # The exe in the MSI is the one cargo built but for the bundle-type marker: before bundling, the Tauri bundler

@@ -23,7 +23,7 @@
 //! Secrets: the team key and the bearer token stay in `Zeroizing` buffers and in the vault; nothing here logs a key,
 //! a token, a subscription string or catalog content. The log has events only, by catalog id.
 
-use crate::catalog_schedule::{MAX_JITTER, RefreshTrigger, SCHEDULER_WAKE, is_due, next_attempt};
+use crate::catalog_schedule::{BACKOFF_START, MAX_JITTER, RefreshTrigger, is_due, next_attempt, scheduler_wait};
 use crate::deps::{CatalogFetcher, Clock, FetchOutcome, FetchRequest, NativeProfiles};
 use crate::manager::{ConnectionItem, ConnectionManager};
 use crate::notify::{self, NotificationContent};
@@ -31,12 +31,14 @@ use crate::vault::VaultLifecycle;
 use macvpn_core::catalog::format::{CatalogError, CatalogErrorKind, OpenRequest, OpenedCatalog, Trust, open_catalog};
 use macvpn_core::catalog::ids::{CatalogItemKind, local_id, root_folder_id};
 use macvpn_core::catalog::keys::{Fingerprint, TeamKey};
-use macvpn_core::catalog::payload::{CatalogPayload, PAYLOAD_VERSION};
+use macvpn_core::catalog::payload::{CatalogConnection, CatalogPayload, PAYLOAD_VERSION, payload_version};
 use macvpn_core::catalog::planner::{ApplySummary, LocalCatalog, plan_apply, plan_pending, plan_unsubscribe};
 use macvpn_core::catalog::source::CatalogSource;
 use macvpn_core::catalog::subscription::SubscriptionString;
 use macvpn_core::importer;
 use macvpn_core::l10n::{self, Arg};
+use macvpn_core::managed::payload::BuiltPayload;
+use macvpn_core::managed::{MANAGED_CATALOG_ID, MANAGED_ROOT_NAME};
 use macvpn_core::models::{parse_uuid, uuid_string};
 use macvpn_core::vault::{
     ApplyContext, SourceValidators, SubscriptionRecord, SubscriptionStatus, UnsubscribeReport, Vault, VaultError,
@@ -46,6 +48,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::hash::BuildHasher;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
@@ -166,6 +169,9 @@ pub enum RefreshResult {
     Refused(CatalogError),
     /// The vault is locked: nothing was fetched.
     Locked,
+    /// The source is a file of another kind of computer (a restored backup): nothing was fetched, the user chooses
+    /// the file ([`source_not_usable_text`]).
+    SourceNotUsable,
 }
 
 /// Why a subscribe, unsubscribe or change failed.
@@ -182,6 +188,10 @@ pub enum CatalogServiceError {
     Locked,
     /// The vault refused the change (no value in it).
     Vault,
+    /// The managed folder's subscription: only the folder changes it.
+    Managed,
+    /// The source is a file of another kind of computer: nothing to fetch ([`source_not_usable_text`]).
+    SourceNotUsable,
 }
 
 impl fmt::Display for CatalogServiceError {
@@ -196,6 +206,8 @@ impl fmt::Display for CatalogServiceError {
             CatalogServiceError::StillActive => l10n::tr("Disconnect the team catalog's connections first.", &[]),
             CatalogServiceError::Locked => crate::vault_stores::locked_message(),
             CatalogServiceError::Vault => l10n::tr("The vault could not save the change.", &[]),
+            CatalogServiceError::Managed => managed_text(),
+            CatalogServiceError::SourceNotUsable => source_not_usable_text(),
         };
         f.write_str(&text)
     }
@@ -253,7 +265,8 @@ pub struct SubscriptionView {
     pub source: String,
     pub fingerprint: String,
     pub version: Option<u64>,
-    /// `ok`, `notModified`, `unavailable`, `failed`, `rollbackRefused`, `teamKeyChanged`.
+    /// `ok`, `notModified`, `unavailable`, `failed`, `rollbackRefused`, `teamKeyChanged`, or `sourceNotUsable` (a
+    /// file of another kind of computer: the user chooses the file).
     pub status: &'static str,
     /// Unix time (seconds).
     pub last_refresh: Option<f64>,
@@ -274,6 +287,10 @@ pub struct CatalogBadge {
     pub pending_removal: bool,
     /// The catalog changed this native connection: its profile needs a reinstall.
     pub profile_outdated: bool,
+    /// The connection comes from the managed folder ([`MANAGED_CATALOG_ID`]), not from a team catalog. Left out
+    /// of the JSON when `false`, so a team catalog's badge serializes as before (the 1.4.0 view model fixture).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
 }
 
 // MARK: - texts
@@ -292,6 +309,17 @@ pub fn error_text(e: &CatalogError) -> String {
         ),
         other => other.kind().map(kind_text).unwrap_or_default(),
     }
+}
+
+/// "Managed by your organisation": the read-only reason of the managed folder's items, and why its subscription
+/// cannot be changed.
+pub fn managed_text() -> String {
+    l10n::tr("Managed by your organisation", &[])
+}
+
+/// Why a subscription whose file source is a path of another kind of computer is not refreshed.
+pub fn source_not_usable_text() -> String {
+    l10n::tr("The source is not usable on this computer. Choose the catalog file.", &[])
 }
 
 /// The text of a stored failure kind.
@@ -317,6 +345,18 @@ pub fn kind_text(kind: CatalogErrorKind) -> String {
 
 /// "Team catalog “Acme VPN” updated: 2 added, 1 removed" (only the non-zero parts); `None` without changes.
 pub fn update_text(name: &str, s: &ApplySummary) -> Option<String> {
+    let parts = change_text(s)?;
+    Some(l10n::tr("Team catalog “%@” updated: %@", &[Arg::Str(name), Arg::Str(&parts)]))
+}
+
+/// "Managed configs updated: 2 added, 1 removed" (the managed folder's [`update_text`]); `None` without changes.
+pub fn managed_update_text(s: &ApplySummary) -> Option<String> {
+    let parts = change_text(s)?;
+    Some(l10n::tr("Managed configs updated: %@", &[Arg::Str(&parts)]))
+}
+
+/// "2 added, 1 removed" (only the non-zero parts); `None` without changes.
+fn change_text(s: &ApplySummary) -> Option<String> {
     let mut parts = Vec::new();
     if s.added > 0 {
         parts.push(l10n::tr("%d added", &[Arg::Int(s.added as i64)]));
@@ -330,7 +370,7 @@ pub fn update_text(name: &str, s: &ApplySummary) -> Option<String> {
     if parts.is_empty() {
         return None;
     }
-    Some(l10n::tr("Team catalog “%@” updated: %@", &[Arg::Str(name), Arg::Str(&parts.join(", "))]))
+    Some(parts.join(", "))
 }
 
 fn status_name(status: SubscriptionStatus) -> &'static str {
@@ -368,6 +408,10 @@ fn notice_text(record: &SubscriptionRecord, status: SubscriptionStatus) -> Optio
             "The team key of “%@” has changed. Ask your administrator for the new key.",
             &[Arg::Str(name)],
         )),
+        SubscriptionStatus::Failed(_) if is_managed_folder_record(record) => {
+            let reason = l10n::tr("The managed folder could not be applied.", &[]);
+            Some(l10n::tr("Managed configs could not be updated: %@", &[Arg::Str(&reason)]))
+        }
         SubscriptionStatus::Failed(kind) => {
             Some(l10n::tr("Team catalog “%@” could not be updated: %@", &[Arg::Str(name), Arg::Str(&kind_text(kind))]))
         }
@@ -437,11 +481,13 @@ pub struct CatalogService {
 }
 
 /// The scheduler's in-memory state: the last attempt of each subscription in this run (a launch refreshes all
-/// anyway), a requested trigger (wake, unlock) and the stop flag.
+/// anyway), a requested trigger (wake, unlock), whether the next due time must be planned again (a subscription was
+/// added, changed or restored) and the stop flag.
 #[derive(Default)]
 struct ScheduleState {
     last: HashMap<Uuid, Instant>,
     requested: Option<RefreshTrigger>,
+    replan: bool,
     stopped: bool,
 }
 
@@ -461,6 +507,36 @@ fn empty_payload() -> CatalogPayload {
         connections: Vec::new(),
         credential_slots: Vec::new(),
         shared_secrets: BTreeMap::new(),
+    }
+}
+
+/// Whether `record` is the managed folder's subscription ([`MANAGED_CATALOG_ID`]).
+pub(crate) fn is_managed_folder_record(record: &SubscriptionRecord) -> bool {
+    record.catalog_id == MANAGED_CATALOG_ID
+}
+
+/// Whether `record` is a team catalog subscription (not the managed folder's, which is never fetched, listed,
+/// unsubscribed or changed as one).
+pub(crate) fn is_team_record(record: &SubscriptionRecord) -> bool {
+    !is_managed_folder_record(record)
+}
+
+/// What the vault holds for a catalog it has no subscription for: nothing.
+fn empty_local(catalog_id: Uuid, name: &str) -> LocalCatalog {
+    LocalCatalog {
+        catalog_id,
+        name: name.to_string(),
+        root_folder: root_folder_id(catalog_id),
+        items: Vec::new(),
+        slots: BTreeMap::new(),
+    }
+}
+
+/// A vault error as a refresh result: locked, or refused.
+fn vault_refused(e: VaultError) -> RefreshResult {
+    match e {
+        VaultError::Locked => RefreshResult::Locked,
+        _ => RefreshResult::Refused(CatalogError::Io("the vault could not be read or written".into())),
     }
 }
 
@@ -600,7 +676,7 @@ impl CatalogService {
     fn fetcher(&self, source: &CatalogSource) -> &dyn CatalogFetcher {
         match source {
             CatalogSource::Https(_) => self.deps.https.as_ref(),
-            CatalogSource::File(_) => self.deps.file.as_ref(),
+            CatalogSource::File(_) | CatalogSource::ForeignFile(_) => self.deps.file.as_ref(),
         }
     }
 
@@ -627,6 +703,9 @@ impl CatalogService {
 
     /// Fetches and verifies the first download (spec 5). Nothing is stored.
     pub fn preview(&self, input: SubscribeInput) -> Result<(CatalogPreview, PendingSubscription), CatalogServiceError> {
+        if input.catalog_id == Some(MANAGED_CATALOG_ID) {
+            return Err(CatalogServiceError::Managed);
+        }
         let subscribed = |id: Uuid| self.read(|v| v.subscription(id)).map(|r| r.is_some());
         if let Some(id) = input.catalog_id
             && subscribed(id)?
@@ -635,6 +714,9 @@ impl CatalogService {
         }
         if !self.deps.vault.is_unlocked() {
             return Err(CatalogServiceError::Locked);
+        }
+        if !input.source.is_usable_here() {
+            return Err(CatalogServiceError::SourceNotUsable);
         }
         let previous = SourceValidators::default();
         let outcome = self
@@ -669,6 +751,9 @@ impl CatalogService {
             }
             (e, _) => CatalogServiceError::Catalog(e),
         })?;
+        if opened.header.catalog_id == MANAGED_CATALOG_ID {
+            return Err(CatalogServiceError::Managed);
+        }
         if subscribed(opened.header.catalog_id)? {
             return Err(CatalogServiceError::AlreadySubscribed);
         }
@@ -729,6 +814,7 @@ impl CatalogService {
         self.deps.vault.with(|v| v.subscribe_catalog(&record, &pending.input.team_key, bearer, &plan, &ctx))?;
         // The first download was this one: the timer's next refresh is an interval later, not at its next wake.
         self.attempted(id);
+        self.reschedule();
         self.log(&format!(
             "{} subscribed, applied v{}: {} added",
             uuid_string(&id),
@@ -745,11 +831,29 @@ impl CatalogService {
     /// Every subscription, one after another.
     pub fn refresh_all(&self, trigger: RefreshTrigger) -> Vec<(Uuid, RefreshResult)> {
         let Ok(records) = self.read(|v| v.subscriptions()) else { return Vec::new() };
-        records.into_iter().map(|r| (r.catalog_id, self.refresh(r.catalog_id, trigger))).collect()
+        records
+            .into_iter()
+            .filter(is_team_record)
+            .map(|r| (r.catalog_id, self.refresh(r.catalog_id, trigger)))
+            .collect()
     }
 
-    /// Fetches, verifies and applies one subscription (see the module docs).
+    /// Fetches, verifies and applies one subscription (see the module docs). A "Refresh now"
+    /// ([`RefreshTrigger::Manual`]) plans the scheduler again: its attempt moves the next timer refresh (a failure
+    /// retries after the back-off). The scheduler's own refreshes do not, or every round would be followed by another.
     pub fn refresh(&self, catalog_id: Uuid, trigger: RefreshTrigger) -> RefreshResult {
+        if catalog_id == MANAGED_CATALOG_ID {
+            // The managed folder is never fetched: `apply_managed` brings it in.
+            return RefreshResult::Unchanged;
+        }
+        let result = self.refresh_once(catalog_id, trigger);
+        if trigger == RefreshTrigger::Manual {
+            self.reschedule();
+        }
+        result
+    }
+
+    fn refresh_once(&self, catalog_id: Uuid, trigger: RefreshTrigger) -> RefreshResult {
         let _serial = guard(&self.serial);
         let id = uuid_string(&catalog_id);
         let loaded = self.read(|v| {
@@ -765,6 +869,9 @@ impl CatalogService {
             Err(VaultError::Locked) => return RefreshResult::Locked,
             Err(_) => return RefreshResult::Refused(CatalogError::Io("the vault could not be read".into())),
         };
+        if !record.source.is_usable_here() {
+            return RefreshResult::SourceNotUsable;
+        }
         // Every attempt counts for the timer (a scheduler round sets its own instant after this): a "Refresh now"
         // is not followed by a timer refresh at the scheduler's next wake.
         self.attempted(catalog_id);
@@ -832,8 +939,6 @@ impl CatalogService {
         validators: SourceValidators,
         now: macvpn_core::date::Date,
     ) -> RefreshResult {
-        let catalog_id = record.catalog_id;
-        let id = uuid_string(&catalog_id);
         let header = &opened.header;
         let mut next = record.clone();
         next.name = header.name.clone();
@@ -851,48 +956,80 @@ impl CatalogService {
         if opened.signed_by_successor {
             next.pinned = header.publisher_key.fingerprint();
         }
-        let ctx = ApplyContext { catalog_id, payload: &opened.payload, now };
-        let servers_before = self.servers_before(catalog_id, &opened.payload);
+        self.apply_payload(&record, next, &opened.payload, now, opened.signed_by_successor, None)
+    }
+
+    /// Applies `payload` and stores `next` (the record after the apply: its name is the root folder's, its
+    /// `applied_version` the version applied) in one transaction, planning again while the active connections
+    /// change under it; then the log, the control API and profile pruning, the reload and the update notice.
+    /// `record` is the stored record (what a refused apply records its status on); `rotated`: the catalog was
+    /// signed by the announced successor key (logged); `create`: there is no stored record yet, so `next` is added
+    /// with this team key in the apply's transaction (the managed folder's first sync).
+    fn apply_payload(
+        &self,
+        record: &SubscriptionRecord,
+        next: SubscriptionRecord,
+        payload: &CatalogPayload,
+        now: macvpn_core::date::Date,
+        rotated: bool,
+        create: Option<&TeamKey>,
+    ) -> RefreshResult {
+        let catalog_id = record.catalog_id;
+        let id = uuid_string(&catalog_id);
+        let ctx = ApplyContext { catalog_id, payload, now };
+        let servers_before = self.servers_before(catalog_id, payload);
         let mut attempts = 0;
         let (plan, removed) = loop {
             attempts += 1;
             let active = active_ids(&self.deps.manager);
-            let local = match self.read(|v| v.local_catalog(catalog_id)) {
+            let local = match create {
+                Some(_) => Ok(empty_local(catalog_id, &next.name)),
+                None => self.read(|v| v.local_catalog(catalog_id)),
+            };
+            let local = match local {
                 Ok(local) => local,
                 Err(VaultError::Locked) => return RefreshResult::Locked,
                 Err(_) => return RefreshResult::Refused(CatalogError::Io("the vault could not be read".into())),
             };
-            let plan = plan_apply(&local, &header.name, &opened.payload, &active);
-            match self.with_same_active(&active, |v| v.apply_catalog(&plan, &ctx, &next)) {
+            let plan = plan_apply(&local, &next.name, payload, &active);
+            let write = |v: &mut Vault| match create {
+                Some(key) => v.subscribe_catalog(&next, key, None, &plan, &ctx).map(|()| Vec::new()),
+                None => v.apply_catalog(&plan, &ctx, &next),
+            };
+            match self.with_same_active(&active, write) {
                 Ok(Some(removed)) => break (plan, removed),
                 Ok(None) if attempts < MAX_PLAN_ATTEMPTS => continue,
                 Ok(None) => {
                     self.log(&format!("{id} refused: the connections kept changing"));
                     let e = CatalogError::Io("the connections kept changing; try again".into());
-                    return self.refused(&record, e, now);
+                    return self.refused(record, e, now);
                 }
                 Err(VaultError::Locked) => return RefreshResult::Locked,
                 Err(_) => {
                     self.log(&format!("{id} refused: the vault could not apply it"));
                     let e = CatalogError::Io("the vault could not apply the team catalog".into());
-                    return self.refused(&record, e, now);
+                    return self.refused(record, e, now);
                 }
             }
         };
-        if opened.signed_by_successor {
+        if rotated {
             self.log(&format!("{id}: publisher key rotated"));
         }
         let s = plan.summary;
         self.log(&format!(
             "{id} refreshed: applied v{}: {} added, {} changed, {} removed",
-            header.version, s.added, s.changed, s.removed
+            next.applied_version.unwrap_or_default(),
+            s.added,
+            s.changed,
+            s.removed
         ));
         self.forget(&removed);
         self.deps.manager.reload();
         self.applied();
         self.update_pending_keys();
-        if let Some(text) = update_text(&next.name, &s) {
-            let moved = moved_servers(catalog_id, &opened.payload, &servers_before);
+        let text = if is_managed_folder_record(record) { managed_update_text(&s) } else { update_text(&next.name, &s) };
+        if let Some(text) = text {
+            let moved = moved_servers(catalog_id, payload, &servers_before);
             let text = if moved.is_empty() {
                 text
             } else {
@@ -967,8 +1104,12 @@ impl CatalogService {
 
     /// A new team key, bearer token or source. The stored validators are dropped, so the next refresh downloads
     /// the catalog again. A source on another origin (host and port, or a file) drops the stored bearer token: a
-    /// token is never sent to a host it was not entered for, and the UI asks for a new one.
-    pub fn update_subscription(&self, catalog_id: Uuid, change: SubscriptionChange) -> Result<(), VaultError> {
+    /// token is never sent to a host it was not entered for, and the UI asks for a new one. The managed folder's
+    /// subscription is [`CatalogServiceError::Managed`].
+    pub fn update_subscription(&self, catalog_id: Uuid, change: SubscriptionChange) -> Result<(), CatalogServiceError> {
+        if catalog_id == MANAGED_CATALOG_ID {
+            return Err(CatalogServiceError::Managed);
+        }
         let _serial = guard(&self.serial);
         let reset = |r: &mut SubscriptionRecord| r.validators = SourceValidators::default();
         self.deps.vault.with(|v| match &change {
@@ -1001,12 +1142,18 @@ impl CatalogService {
             SubscriptionChange::Source(_) => "source",
         };
         self.log(&format!("{} {what} changed", uuid_string(&catalog_id)));
+        // A new source (a file chosen for one of another kind of computer) may be due at once.
+        self.reschedule();
         Ok(())
     }
 
     /// Unsubscribes (spec 6): the active catalog connections are disconnected first (waiting up to
-    /// [`DISCONNECT_WAIT`] for each), then everything of the catalog is removed; filled slot credentials stay.
+    /// [`DISCONNECT_WAIT`] for each), then everything of the catalog is removed; filled slot credentials stay. The
+    /// managed folder's subscription is [`CatalogServiceError::Managed`].
     pub fn unsubscribe(&self, catalog_id: Uuid) -> Result<UnsubscribeReport, CatalogServiceError> {
+        if catalog_id == MANAGED_CATALOG_ID {
+            return Err(CatalogServiceError::Managed);
+        }
         let _serial = guard(&self.serial);
         let local = self.read(|v| v.local_catalog(catalog_id))?;
         let manager = &self.deps.manager;
@@ -1053,7 +1200,8 @@ impl CatalogService {
     }
 
     /// Deletes the removed connections that are no longer up (from the state listener, and at the start of every
-    /// scheduler round while unlocked).
+    /// scheduler round while unlocked). The scheduler has no fixed timer: if the state listener missed a disconnect,
+    /// the removal waits for the next round (a due refresh, a wake, an unlock or a subscription change).
     pub fn process_pending_removals(&self) {
         let _serial = guard(&self.serial);
         let Ok(records) = self.read(|v| v.subscriptions()) else { return };
@@ -1079,18 +1227,196 @@ impl CatalogService {
             }
         }
         if removed_any {
+            self.drop_empty_managed_in_serial();
             self.deps.manager.reload();
         }
         self.update_pending_keys();
     }
 
+    // MARK: managed folder
+
+    /// Applies the managed folder's payload (spec `2026-12-09-managed-folder-design.md`, section 4) under
+    /// [`MANAGED_CATALOG_ID`], in one transaction: creates its subscription with the "Managed" root folder on first
+    /// use (the source names `root`; the team key and the pinned fingerprint are all zero and never used), keeps the
+    /// connections of [`BuiltPayload::failed_items`] exactly as stored, and posts the update notice. No managed
+    /// connection, before or after: no subscription and no "Managed" folder (an empty folder creates nothing; the
+    /// last connection going drops them). Nothing to change: nothing is written ([`RefreshResult::Unchanged`]).
+    /// Locked: [`RefreshResult::Locked`].
+    pub fn apply_managed(&self, root: &Path, built: &BuiltPayload) -> RefreshResult {
+        let _serial = guard(&self.serial);
+        let source = CatalogSource::File(root.to_path_buf());
+        let result = match self.read(|v| v.subscription(MANAGED_CATALOG_ID)) {
+            Err(e) => return vault_refused(e),
+            // Nothing stored, so nothing to keep for the files that failed.
+            Ok(None) if built.payload.connections.is_empty() => return RefreshResult::Unchanged,
+            Ok(None) => self.create_managed(source, &built.payload),
+            Ok(Some(record)) => match self.with_kept_items(&built.payload, &built.failed_items) {
+                Ok(payload) => self.apply_managed_payload(record, source, &payload),
+                Err(e) => vault_refused(e),
+            },
+        };
+        self.drop_empty_managed_in_serial();
+        result
+    }
+
+    /// The managed folder is gone (or empty): every managed connection is removed (one that is up once it
+    /// disconnects), then the subscription and its "Managed" folder. No managed subscription, or nothing left to
+    /// remove: nothing is written ([`RefreshResult::Unchanged`]).
+    pub fn remove_managed(&self) -> RefreshResult {
+        let _serial = guard(&self.serial);
+        let result = match self.read(|v| v.subscription(MANAGED_CATALOG_ID)) {
+            Ok(Some(record)) => {
+                let source = record.source.clone();
+                self.apply_managed_payload(record, source, &empty_payload())
+            }
+            Ok(None) => return RefreshResult::Unchanged,
+            Err(e) => return vault_refused(e),
+        };
+        self.drop_empty_managed_in_serial();
+        result
+    }
+
+    /// The first managed sync with connections: the subscription, its root folder and the connections in one
+    /// transaction.
+    fn create_managed(&self, source: CatalogSource, payload: &CatalogPayload) -> RefreshResult {
+        let unused = || RefreshResult::Refused(CatalogError::Io("a zero key".into()));
+        let Some(team_key) = TeamKey::from_bytes(&[0; 32]) else { return unused() };
+        let Some(pinned) = Fingerprint::from_bytes(&[0; 16]) else { return unused() };
+        let now = self.deps.clock.now();
+        let record = SubscriptionRecord {
+            catalog_id: MANAGED_CATALOG_ID,
+            name: MANAGED_ROOT_NAME.into(),
+            source,
+            pinned,
+            applied_version: Some(1),
+            reapply: false,
+            status: SubscriptionStatus::Ok,
+            validators: SourceValidators::default(),
+            last_attempt: Some(now),
+            last_success: Some(now),
+            failures: 0,
+            has_bearer: false,
+            publisher_key: None,
+            successor_key: None,
+            added: now,
+        };
+        self.apply_payload(&record, record.clone(), payload, now, false, Some(&team_key))
+    }
+
+    /// Drops the managed subscription and its root folder if it holds nothing, not even a connection waiting to
+    /// disconnect (a restored backup brings the subscription back without its items). A subscription with items is
+    /// never touched. For the managed syncs that apply nothing (an untrusted or unreadable folder).
+    pub fn drop_empty_managed(&self) {
+        let _serial = guard(&self.serial);
+        self.drop_empty_managed_in_serial();
+    }
+
+    /// [`Self::drop_empty_managed`] inside the caller's `serial` section. A failure is logged; the next sync tries
+    /// again.
+    fn drop_empty_managed_in_serial(&self) {
+        let local = self.read(|v| match v.subscription(MANAGED_CATALOG_ID)? {
+            Some(_) => v.local_catalog(MANAGED_CATALOG_ID).map(Some),
+            None => Ok(None),
+        });
+        let Ok(Some(local)) = local else { return };
+        if !local.items.is_empty() {
+            return;
+        }
+        let active = active_ids(&self.deps.manager);
+        let plan = plan_unsubscribe(&local);
+        let id = uuid_string(&MANAGED_CATALOG_ID);
+        match self.deps.vault.with(|v| v.unsubscribe_catalog(MANAGED_CATALOG_ID, &plan, &active)) {
+            Ok(_) => {
+                self.log(&format!("{id} managed folder subscription removed: no managed connection left"));
+                self.deps.manager.reload();
+            }
+            Err(_) => self.log(&format!("{id} removing the empty managed folder subscription failed")),
+        }
+    }
+
+    /// `payload` plus the stored connections of `kept` (files that could not be read or imported), rebuilt from the
+    /// vault as they are, so the planner neither changes nor removes them. A kept id with no connection, or one
+    /// already marked for removal, adds nothing.
+    fn with_kept_items(&self, payload: &CatalogPayload, kept: &[Uuid]) -> Result<CatalogPayload, VaultError> {
+        let mut out = payload.clone();
+        if kept.is_empty() {
+            return Ok(out);
+        }
+        self.read(|v| {
+            let local = v.local_catalog(MANAGED_CATALOG_ID)?;
+            let stored: HashMap<Uuid, _> = v.connections()?.into_iter().map(|s| (s.connection.id, s)).collect();
+            for item in &local.items {
+                if item.kind != CatalogItemKind::Connection
+                    || item.pending_removal
+                    || !kept.contains(&item.item_id)
+                    || out.connections.iter().any(|c| c.id == item.item_id)
+                {
+                    continue;
+                }
+                let Some(stored) = stored.get(&item.local_id) else { continue };
+                let c = &stored.connection;
+                out.connections.push(CatalogConnection {
+                    id: item.item_id,
+                    name: c.name.clone(),
+                    kind: c.kind,
+                    folder: None,
+                    color: None,
+                    config: v.config(&item.local_id)?,
+                    native: c.native.clone(),
+                    otp: c.otp,
+                    dns: c.dns.clone(),
+                    slot: None,
+                    secret_refs: BTreeMap::new(),
+                });
+            }
+            Ok(())
+        })?;
+        out.version = payload_version(&out.connections);
+        Ok(out)
+    }
+
+    /// Whether applying `payload` now would change nothing (then no record is written and no version is used).
+    fn managed_plan_is_empty(&self, payload: &CatalogPayload) -> Result<bool, VaultError> {
+        let active = active_ids(&self.deps.manager);
+        let local = self.read(|v| v.local_catalog(MANAGED_CATALOG_ID))?;
+        Ok(plan_apply(&local, MANAGED_ROOT_NAME, payload, &active).is_empty())
+    }
+
+    /// Applies a managed payload as the next version of `record`, with the source naming the managed folder.
+    fn apply_managed_payload(
+        &self,
+        record: SubscriptionRecord,
+        source: CatalogSource,
+        payload: &CatalogPayload,
+    ) -> RefreshResult {
+        let healthy = record.status == SubscriptionStatus::Ok && record.failures == 0;
+        if healthy && record.applied_version.is_some() && !record.reapply && record.source == source {
+            match self.managed_plan_is_empty(payload) {
+                Ok(true) => return RefreshResult::Unchanged,
+                Ok(false) => {}
+                Err(e) => return vault_refused(e),
+            }
+        }
+        let now = self.deps.clock.now();
+        let mut next = record.clone();
+        next.name = MANAGED_ROOT_NAME.into();
+        next.source = source;
+        next.applied_version = Some(record.applied_version.unwrap_or(0).saturating_add(1));
+        next.reapply = false;
+        next.status = SubscriptionStatus::Ok;
+        next.last_attempt = Some(now);
+        next.last_success = Some(now);
+        next.failures = 0;
+        self.apply_payload(&record, next, payload, now, false, None)
+    }
+
     // MARK: views
 
-    /// The "Team catalogs" section. Empty while locked.
+    /// The "Team catalogs" section (never the managed folder). Empty while locked.
     pub fn view(&self) -> Vec<SubscriptionView> {
         self.read(|v| {
             let mut out = Vec::new();
-            for record in v.subscriptions()? {
+            for record in v.subscriptions()?.into_iter().filter(is_team_record) {
                 let local = v.local_catalog(record.catalog_id)?;
                 let mut slots = Vec::new();
                 for (name, credential) in local.slots.values() {
@@ -1110,10 +1436,14 @@ impl CatalogService {
                     source: record.source.redacted(),
                     fingerprint: record.pinned.to_text(),
                     version: record.applied_version,
-                    status: status_name(record.status),
+                    status: if record.source.is_usable_here() { status_name(record.status) } else { "sourceNotUsable" },
                     last_refresh: record.last_attempt.map(|d| d.time_interval_since_1970()),
                     last_success: record.last_success.map(|d| d.time_interval_since_1970()),
-                    error: status_text(&record),
+                    error: if record.source.is_usable_here() {
+                        status_text(&record)
+                    } else {
+                        Some(source_not_usable_text())
+                    },
                     has_token: record.has_bearer,
                     slots,
                 });
@@ -1138,6 +1468,7 @@ impl CatalogService {
                                 name: owner.catalog_name,
                                 pending_removal: owner.pending_removal,
                                 profile_outdated: owner.profile_outdated,
+                                managed: owner.catalog_id == MANAGED_CATALOG_ID,
                             },
                         );
                     }
@@ -1148,10 +1479,13 @@ impl CatalogService {
         .unwrap_or_default()
     }
 
-    /// "Managed by the team catalog “…”" for a catalog-owned connection or folder (the read-only editors); `None`
-    /// for the user's own.
+    /// "Managed by the team catalog “…”" for a catalog-owned connection or folder (the read-only editors), "Managed
+    /// by your organisation" for the managed folder's; `None` for the user's own.
     pub fn read_only_reason(&self, key: &str) -> Option<String> {
         let owner = self.read(|v| v.catalog_owner(key)).ok().flatten()?;
+        if owner.catalog_id == MANAGED_CATALOG_ID {
+            return Some(managed_text());
+        }
         Some(l10n::tr("Managed by the team catalog “%@”", &[Arg::Str(&owner.catalog_name)]))
     }
 
@@ -1167,6 +1501,13 @@ impl CatalogService {
     /// A subscription was fetched outside a scheduler round (subscribed, "Refresh now"): the timer counts from now.
     fn attempted(&self, catalog_id: Uuid) {
         guard(&self.schedule).last.insert(catalog_id, Instant::now());
+    }
+
+    /// A subscription was added, changed or restored (a backup restore writes the vault directly): a sleeping
+    /// scheduler plans its next wake again, with a [`RefreshTrigger::Timer`] round (only what is due runs).
+    pub fn reschedule(&self) {
+        guard(&self.schedule).replan = true;
+        self.schedule_signal.notify_all();
     }
 
     /// The Mac woke from sleep.
@@ -1200,17 +1541,47 @@ impl CatalogService {
         self.schedule_signal.notify_all();
     }
 
-    /// The production wait of [`Self::run_scheduler`]: up to `timeout` for a request. `None`: stopped;
-    /// `Some(None)`: the time passed; `Some(Some(trigger))`: requested.
-    pub fn wait_for_trigger(&self, timeout: Duration) -> Option<Option<RefreshTrigger>> {
-        let mut state = guard(&self.schedule);
-        if state.requested.is_none() && !state.stopped {
-            state = self.schedule_signal.wait_timeout(state, timeout).unwrap_or_else(PoisonError::into_inner).0;
-        }
+    /// The production wait of [`Self::run_scheduler`]: up to `timeout` (`None`: no limit) for a request or a
+    /// [`Self::reschedule`]. `None`: stopped; `Some(None)`: the time passed or a replan; `Some(Some(trigger))`:
+    /// requested.
+    pub fn wait_for_trigger(&self, timeout: Option<Duration>) -> Option<Option<RefreshTrigger>> {
+        let idle = |s: &mut ScheduleState| s.requested.is_none() && !s.stopped && !s.replan;
+        let state = guard(&self.schedule);
+        let mut state = match timeout {
+            Some(timeout) => {
+                self.schedule_signal.wait_timeout_while(state, timeout, idle).unwrap_or_else(PoisonError::into_inner).0
+            }
+            None => self.schedule_signal.wait_while(state, idle).unwrap_or_else(PoisonError::into_inner),
+        };
+        state.replan = false;
         if state.stopped {
             return None;
         }
         Some(state.requested.take())
+    }
+
+    /// When the next timer refresh is due: the earliest of the usable team subscriptions' next attempts (the
+    /// managed folder's is never fetched, so it is never due; one never
+    /// attempted in this run is due now). `None`: nothing is (no subscription, the vault is locked). A vault that
+    /// cannot be read otherwise is tried again after [`BACKOFF_START`].
+    fn next_due(&self, now: Instant) -> Option<Instant> {
+        if !self.deps.vault.is_unlocked() {
+            return None;
+        }
+        let records = match self.read(|v| v.subscriptions()) {
+            Ok(records) => records,
+            Err(VaultError::Locked) => return None,
+            Err(_) => return Some(now + BACKOFF_START),
+        };
+        let last = guard(&self.schedule).last.clone();
+        records
+            .iter()
+            .filter(|r| is_team_record(r) && r.source.is_usable_here())
+            .map(|r| {
+                let id = r.catalog_id;
+                next_attempt(last.get(&id).copied(), r.failures, self.jitter(id, r.failures)).unwrap_or(now)
+            })
+            .min()
     }
 
     fn jitter(&self, id: Uuid, failures: u32) -> f64 {
@@ -1228,9 +1599,13 @@ impl CatalogService {
         self.process_pending_removals();
         let Ok(records) = self.read(|v| v.subscriptions()) else { return Vec::new() };
         let mut results = Vec::new();
-        for record in records {
+        for record in records.into_iter().filter(is_team_record) {
             if self.scheduler_stopped() {
                 break;
+            }
+            // A file of another kind of computer waits for the user to choose the file.
+            if !record.source.is_usable_here() {
+                continue;
             }
             let id = record.catalog_id;
             let last = guard(&self.schedule).last.get(&id).copied();
@@ -1249,13 +1624,14 @@ impl CatalogService {
     }
 
     /// The scheduler loop (one thread; the update scheduler's pattern): a [`RefreshTrigger::Launch`] round first,
-    /// then a round every time `wait` returns: the requested trigger, or [`RefreshTrigger::Timer`] after
-    /// [`SCHEDULER_WAKE`]. `wait` returns `None` to stop ([`Self::wait_for_trigger`] in the app). A manual
-    /// "Refresh now" runs in the caller's task through [`Self::refresh`], not here.
+    /// then a round every time `wait` returns: the requested trigger, or [`RefreshTrigger::Timer`]. `wait` gets how
+    /// long until the next refresh is due ([`scheduler_wait`]; `None`: nothing is due, so only a request, an unlock
+    /// or a [`Self::reschedule`] ends it) and returns `None` to stop ([`Self::wait_for_trigger`] in the app). A
+    /// manual "Refresh now" runs in the caller's task through [`Self::refresh`], not here.
     pub fn run_scheduler(
         &self,
         now: impl Fn() -> Instant,
-        mut wait: impl FnMut(Duration) -> Option<Option<RefreshTrigger>>,
+        mut wait: impl FnMut(Option<Duration>) -> Option<Option<RefreshTrigger>>,
     ) {
         let mut trigger = RefreshTrigger::Launch;
         loop {
@@ -1264,7 +1640,8 @@ impl CatalogService {
                 return;
             }
             self.tick(trigger, now());
-            match wait(SCHEDULER_WAKE) {
+            let at = now();
+            match wait(scheduler_wait(self.next_due(at), at)) {
                 None => return,
                 Some(requested) => trigger = requested.unwrap_or(RefreshTrigger::Timer),
             }

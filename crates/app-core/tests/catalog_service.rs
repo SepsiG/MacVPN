@@ -351,6 +351,58 @@ fn a_restored_subscription_applies_the_same_version_once_and_still_refuses_a_low
     assert!(record(&f).reapply, "still waiting for the restored version");
 }
 
+/// A backup restored from another kind of computer: its file source is a path of that computer. Nothing is fetched
+/// (no failure counted, no notice) and the detail asks for the file; choosing it (the source change) fixes it.
+#[test]
+fn a_file_source_of_another_kind_of_computer_waits_for_the_file() {
+    let f = CatalogFixture::new();
+    let p = Publisher::new();
+    subscribe(&f, &p, p.seal(1, &v1()));
+    let foreign =
+        if cfg!(windows) { "/Volumes/Share/acme.macvpncatalog" } else { r"\\fileserver\Share\acme.macvpncatalog" };
+    f.vault
+        .with(|v| v.update_subscription_state(catalog_id(), |r| r.source = CatalogSource::ForeignFile(foreign.into())))
+        .unwrap();
+    let (calls, notices) = (f.fetcher.calls(), f.notices().len());
+    f.fetcher.serve(p.seal(2, &v1()));
+    let later = Instant::now() + Duration::from_secs(24 * 3600);
+    for trigger in [RefreshTrigger::Launch, RefreshTrigger::Unlock, RefreshTrigger::Wake, RefreshTrigger::Timer] {
+        assert!(f.service.tick(trigger, later).is_empty(), "{trigger:?}");
+    }
+    assert_eq!(f.service.refresh(catalog_id(), MANUAL), RefreshResult::SourceNotUsable);
+    assert_eq!(f.fetcher.calls(), calls, "never fetched");
+    assert_eq!(record(&f).failures, 0);
+    assert_eq!(f.notices().len(), notices, "no notice");
+    let view = &f.service.view()[0];
+    assert_eq!(view.status, "sourceNotUsable");
+    assert_eq!(view.source, "acme.macvpncatalog");
+    assert_eq!(view.error.as_deref(), Some("The source is not usable on this computer. Choose the catalog file."));
+    // "Choose file…": the existing source change.
+    f.service.update_subscription(catalog_id(), SubscriptionChange::Source(source())).unwrap();
+    assert!(matches!(f.service.refresh(catalog_id(), MANUAL), RefreshResult::Applied(_)));
+    assert_eq!(f.fetcher.calls(), calls + 1);
+    assert_eq!(f.service.view()[0].status, "ok");
+}
+
+/// Adding a subscription with a file of another kind of computer (only the app's input checks stand in between):
+/// the translated reason, never "not a file source".
+#[test]
+fn a_preview_of_a_file_of_another_kind_of_computer_is_refused_with_the_reason() {
+    let f = CatalogFixture::new();
+    let p = Publisher::new();
+    f.fetcher.serve(p.seal(1, &v1()));
+    let mut foreign = input(&p);
+    foreign.source = CatalogSource::ForeignFile(
+        if cfg!(windows) { "/Volumes/Share/acme.macvpncatalog" } else { r"\\fileserver\Share\acme.macvpncatalog" }
+            .into(),
+    );
+    let calls = f.fetcher.calls();
+    let e = f.service.preview(foreign).err().unwrap();
+    assert_eq!(e, CatalogServiceError::SourceNotUsable);
+    assert_eq!(e.to_string(), "The source is not usable on this computer. Choose the catalog file.");
+    assert_eq!(f.fetcher.calls(), calls, "nothing fetched");
+}
+
 // MARK: - removals and unsubscribe
 
 #[test]

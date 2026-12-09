@@ -139,3 +139,17 @@ test('no match: the message names the query, with a Clear button (EN, HU)', asyn
     setLanguage('en');
   }
 });
+
+test('the pre-logon row is in the search results and the keyboard reaches it first', async () => {
+  const pre = { ...named('pre', 'Iroda (sign-in)'), prelogon: true, managed: false, typeLabel: 'Pre-logon' };
+  const byLabel = await html('./Sidebar.svelte', { ...sidebar('pre-log'), prelogon: pre });
+  assert.match(byLabel, /<button class="row prelogon active">[\s\S]*?Pre-logon/, 'found by its type label, highlighted');
+  assert.doesNotMatch(byLabel, /No connections match/);
+  // A query matching it and a tree row: it is the first result, the tree row is not highlighted.
+  const both = await html('./Sidebar.svelte', { ...sidebar('iroda'), prelogon: pre });
+  assert.match(both, /<button class="row prelogon active">/);
+  assert.doesNotMatch(both, /<button class="row item active">/);
+  // No search: nothing is highlighted.
+  const plain = await html('./Sidebar.svelte', { ...sidebar(''), prelogon: pre });
+  assert.match(plain, /<button class="row prelogon">/);
+});

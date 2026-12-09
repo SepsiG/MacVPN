@@ -196,6 +196,9 @@ install -D -m 0644 app/src-tauri/icons/128x128.png "$ROOT/usr/share/icons/hicolo
 install -D -m 0644 "app/src-tauri/icons/128x128@2x.png" "$ROOT/usr/share/icons/hicolor/256x256/apps/linvpn.png"
 install -D -m 0644 packaging/linux/copyright "$ROOT/usr/share/doc/linvpn/copyright"
 install -D -m 0644 THIRD-PARTY-NOTICES.linux.txt "$ROOT/usr/share/doc/linvpn/THIRD-PARTY-NOTICES.txt"
+# The managed folder (managed folder spec, section 2), empty: administrators copy VPN configs into it. Owned by the
+# package (root:root 0755); dpkg removes it with the package only when it is empty.
+install -d -m 0755 "$ROOT/etc/linvpn/managed"
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$ROOT/usr/share/applications/linvpn.desktop" || die "the desktop entry is invalid"
 fi

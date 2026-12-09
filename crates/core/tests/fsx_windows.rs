@@ -318,3 +318,34 @@ fn a_system_file_is_neither_private_nor_mine() {
         assert_ne!(fsx::owner(&stat).ok(), Some(me()));
     }
 }
+
+/// The Win32 errors of a share or a network that cannot be reached right now are "unavailable" (no error storm, the
+/// back-off retries): the original list and the network ones a dropped VPN, a sleeping server or a remembered drive
+/// letter return. Access denied is not.
+#[test]
+fn a_share_or_network_that_cannot_be_reached_is_unavailable() {
+    let unavailable = [
+        2,    // ERROR_FILE_NOT_FOUND
+        3,    // ERROR_PATH_NOT_FOUND
+        21,   // ERROR_NOT_READY
+        51,   // ERROR_REM_NOT_LIST: the network path cannot be found
+        53,   // ERROR_BAD_NETPATH
+        54,   // ERROR_NETWORK_BUSY
+        55,   // ERROR_DEV_NOT_EXIST: the network resource is no longer available
+        59,   // ERROR_UNEXP_NET_ERR
+        64,   // ERROR_NETNAME_DELETED
+        67,   // ERROR_BAD_NET_NAME
+        121,  // ERROR_SEM_TIMEOUT
+        1201, // ERROR_CONNECTION_UNAVAIL: a remembered connection that is not connected
+        1222, // ERROR_NO_NETWORK
+        1225, // ERROR_CONNECTION_REFUSED
+        1231, // ERROR_NETWORK_UNREACHABLE
+        1232, // ERROR_HOST_UNREACHABLE
+        2250, // ERROR_NOT_CONNECTED: the network connection does not exist
+    ];
+    for code in unavailable {
+        assert!(fsx::is_unavailable(&std::io::Error::from_raw_os_error(code)), "{code}");
+    }
+    assert!(!fsx::is_unavailable(&std::io::Error::from_raw_os_error(5)), "ERROR_ACCESS_DENIED");
+    assert!(!fsx::is_unavailable(&std::io::Error::other("no code")));
+}

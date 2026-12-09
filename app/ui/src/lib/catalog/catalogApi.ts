@@ -2,6 +2,7 @@
 // panel runs in the backend, which keeps the chosen file and returns only its name. A team key, an access token or
 // a subscription string is sent once as a command argument and never comes back (the view model has none).
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 /// A credential slot of a subscription: the shared credential the catalog's connections use.
 export interface SlotView {
@@ -12,7 +13,16 @@ export interface SlotView {
   credentialName: string | null;
 }
 
-export type SubscriptionStatus = 'ok' | 'notModified' | 'unavailable' | 'failed' | 'rollbackRefused' | 'teamKeyChanged';
+/// `sourceNotUsable`: the file source is a path of another kind of computer (a restored backup); the user chooses the
+/// file on this one.
+export type SubscriptionStatus =
+  | 'ok'
+  | 'notModified'
+  | 'unavailable'
+  | 'failed'
+  | 'rollbackRefused'
+  | 'teamKeyChanged'
+  | 'sourceNotUsable';
 
 /// One subscription in the "Team catalogs" section. Never a key, a token or the source's query.
 export interface SubscriptionView {
@@ -41,6 +51,39 @@ export interface CatalogBadge {
   pendingRemoval: boolean;
   /// The catalog changed this native connection: its profile needs a reinstall.
   profileOutdated: boolean;
+  /// The connection comes from the managed folder, not from a team catalog (absent: a team catalog's).
+  managed?: boolean;
+}
+
+/// A file or folder of the managed folder that was left out, and why (translated). Never file contents.
+export interface ManagedProblem {
+  file: string;
+  reason: string;
+}
+
+/// The "Managed configs" section (app/src-tauri/src/managed.rs; `null`: no managed folder on this platform).
+export interface ManagedView {
+  /// The managed root and the user's own sub-folder.
+  folder: string;
+  userFolder: string;
+  /// The last scan (`absent` also before the first one).
+  state: 'absent' | 'untrusted' | 'unreadable' | 'present' | string;
+  /// When the last sync completed (ISO 8601).
+  lastSync: string | null;
+  problems: ManagedProblem[];
+  /// The managed connections in the vault.
+  connections: number;
+}
+
+/// The managed folder's commands: its status, and "Sync now" (scans and applies at once, then the new status).
+export const managedApi = {
+  view: () => invoke<ManagedView | null>('managed_view'),
+  syncNow: () => invoke<ManagedView | null>('managed_sync_now'),
+};
+
+/// A sync changed the managed folder's status (state, problems, last sync): read the view again.
+export function onManagedStatus(handler: () => void): Promise<UnlistenFn> {
+  return listen<null>('managed-status', () => handler());
 }
 
 /// A pasted subscription string as the backend read it: the source and the fingerprint (never the team key).
@@ -48,6 +91,8 @@ export interface ParsedSubscription {
   kind: 'https' | 'file';
   source: string;
   fingerprint: string;
+  /// The file is a path of another kind of computer: the user chooses the catalog file on this one.
+  foreignFile: boolean;
 }
 
 /// "Check": the verified first download, waiting for "Subscribe" under `pendingId`.
@@ -77,7 +122,7 @@ export interface ApplyView {
 
 export interface RefreshView {
   id: string;
-  outcome: 'notModified' | 'applied' | 'unchanged' | 'refused' | 'locked';
+  outcome: 'notModified' | 'applied' | 'unchanged' | 'refused' | 'locked' | 'sourceNotUsable';
   applied: ApplyView | null;
   /// Why it was refused (translated).
   error: string | null;

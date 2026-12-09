@@ -24,7 +24,7 @@
   import DuplicateDialog from '../catalog/DuplicateDialog.svelte';
   import TeamBadge from '../catalog/TeamBadge.svelte';
   import { catalogApi } from '../catalog/catalogApi';
-  import { isTeamRoot, isTeamRow, teamOf } from '../catalog/status';
+  import { isManagedFolder, isTeamRoot, isTeamRow, removalText, teamOf } from '../catalog/status';
   import FolderIcon from './FolderIcon.svelte';
   import PublishedBadges from '../catalog/PublishedBadges.svelte';
   import { dropTarget, zoneOf, type DropAction, type Dragged, type Hover, type Drop } from './dnd';
@@ -392,7 +392,7 @@
             <span class="chev" class:open={isOpen(entry)} class:empty={entry.itemCount + entry.folderCount === 0}><Icon name="chevron" /></span>
             <FolderIcon color={entry.color} open={isOpen(entry)} />
             <span class="label">{@render marked(entry.name)}</span>
-            {#if isTeamRoot(teamFolders, entry)}<TeamBadge name={entry.name} />{/if}
+            {#if isTeamRoot(teamFolders, entry)}<TeamBadge name={entry.name} managed={isManagedFolder(teamFolders, entry.id)} />{/if}
             {#if badge.count !== null || badge.dot}
               <span class="badge {badge.dot ?? ''}" role="img" aria-label={tr('%lld active', badge.count ?? 0)}>
                 {#if badge.dot}<span class="dot"></span>{/if}{#if badge.count !== null}{badge.count}{/if}
@@ -441,7 +441,7 @@
                 {#if entry.ownColor}
                   <span class="own" style:--own={colorToken(entry.ownColor)} role="img" aria-label={tr('Own colour')} title={tr('Own colour')}></span>
                 {/if}
-                {#if row.catalog}<span class="team"><TeamBadge name={row.catalog.name} /></span>{/if}
+                {#if row.catalog}<span class="team"><TeamBadge name={row.catalog.name} managed={row.catalog.managed} /></span>{/if}
               </span>
               <span class="type"
                 >{subtitle(row)}{#if engineLink(row)}<span aria-hidden="true"> – </span><span
@@ -456,7 +456,7 @@
                   >{/if}</span
               >
               {#if row.certificateWarning}<span class="cert-warning"><Icon name="warning" />{row.certificateWarning}</span>{/if}
-              {#if row.catalog?.pendingRemoval}<span class="removal">{tr('Removed from the team catalog — disappears after you disconnect')}</span>{/if}
+              {#if row.catalog?.pendingRemoval}<span class="removal">{removalText(row.catalog.managed)}</span>{/if}
               {#if row.heldBy.length > 0}<span class="held">{tr('Held by %@', row.heldBy.join(', '))}</span>{/if}
               <PublishedBadges published={row.published} />
             </span>

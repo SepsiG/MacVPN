@@ -19,6 +19,8 @@
   import Sidebar from './Sidebar.svelte';
   import TeamCatalogs from '../catalog/TeamCatalogs.svelte';
   import SystemDetail from './SystemDetail.svelte';
+  import PrelogonDetail from './PrelogonDetail.svelte';
+  import { rowsWithPrelogon } from '../prelogon';
   import { removedRow, shownRow } from './live';
   import { pushVisible } from './openvpnRouting';
   import type { Row } from '../api';
@@ -50,12 +52,14 @@
   const removed = $derived(vm?.manage.selectedRemoved ?? false);
   /// The last row seen for the selection (what a removed VPN's detail keeps showing).
   let lastRow = $state<Row | null>(null);
-  const listed = $derived(vm?.rows.find((r) => r.id === selected) ?? null);
+  /// The rows a selection can be: WinVPN's pre-logon row first, then the view model's rows.
+  const selectable = $derived(rowsWithPrelogon(vm?.rows ?? [], vm?.prelogon));
+  const listed = $derived(selectable.find((r) => r.id === selected) ?? null);
   $effect(() => {
     if (listed) lastRow = listed;
   });
   const row = $derived.by(() => {
-    const shown = shownRow(vm?.rows ?? [], selected, removed, lastRow);
+    const shown = shownRow(selectable, selected, removed, lastRow);
     return shown && shown !== listed ? removedRow(shown) : shown;
   });
 
@@ -174,6 +178,7 @@
     publishing={showPublishing && !selected}
     publicationCount={vm?.publishing?.publications.length ?? 0}
     onpublishing={() => openSection('publishing').catch(console.error)}
+    prelogon={vm?.prelogon ?? null}
   />
   <main class="main">
     {#if vm?.statusError}
@@ -202,6 +207,10 @@
       <CatalogGate vaultState={vm.vault.state}>
         <Publishing view={vm.publishing} rows={vm.rows} tree={vm.tree} teamFolders={vm.teamFolders ?? {}} />
       </CatalogGate>
+    {:else if row && row.prelogon}
+      {#key row.id}
+        <PrelogonDetail {row} traffic={traffic[row.id] ?? null} filters={vm!.manage.logFilters} onnotice={showNotice} />
+      {/key}
     {:else if row && row.managed && row.kind}
       {#key row.id}
         <Detail {row} traffic={traffic[row.id] ?? null} manage={vm!.manage} filters={vm!.manage.logFilters} openvpnPushVisible={pushVisible(vm!.setup.nm)} onnotice={showNotice} onselect={(id) => select(id).catch(console.error)} />

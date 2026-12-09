@@ -293,9 +293,41 @@ impl CatalogFixture {
         self.notices.lock().unwrap().iter().map(|n| n.body.clone()).collect()
     }
 
+    /// A fresh folder inside the fixture's temporary directory (a managed root).
+    pub fn tmp_dir(&self) -> std::path::PathBuf {
+        let dir = self.tmp.path().join(format!("managed-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The stored config of connection `id`.
+    pub fn config_of(&self, id: Uuid) -> String {
+        self.vault.with_read(|v| v.config(&id)).unwrap().as_str().to_string()
+    }
+
     pub fn connection_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.manager.connections().into_iter().map(|c| c.name).collect();
         names.sort();
         names
+    }
+
+    /// Backs this vault up and restores the backup into `other` (overwriting), through the real sealed file format.
+    /// The managed subscription travels without its items.
+    pub fn restore_into(&self, other: &CatalogFixture) {
+        use macvpn_core::vault::backup::{self, BackupPreferences, ConflictMode};
+        let prefs = BackupPreferences {
+            auto_check: true,
+            delay_24h: false,
+            launch_at_login: false,
+            control_api_enabled: false,
+            auto_unlock: false,
+        };
+        let now = macvpn_app_core::deps::Clock::now(&*self.clock);
+        let payload = self.vault.with_read(|v| backup::collect(v, prefs, now, "2.1.16")).unwrap();
+        let entropy = FixedEntropy::new(5);
+        let bytes = backup::seal(&payload, "backup password", KdfParams::insecure_for_tests(), &entropy).unwrap();
+        let decoded = backup::open(&bytes, "backup password").unwrap();
+        other.vault.with(|v| backup::merge(v, &decoded, ConflictMode::Overwrite)).unwrap();
+        other.manager.reload();
     }
 }

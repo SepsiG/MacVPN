@@ -39,7 +39,7 @@ use macvpn_platform_api::{
     NetworkProbe, Notifier, Platform, PreferenceStore, Product, ReleaseSource, SecretClipboard, Shell, SystemInfo,
     SystemSetup, SystemVpnWatch, Updater, WindowChrome,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The sandbox's stores, created once so every accessor hands out the same ones.
@@ -143,6 +143,11 @@ impl Platform for MacPlatform {
     /// The physical network (auto-reconnect); the sandbox has none.
     fn network(&self) -> &dyn NetworkProbe {
         &self.network
+    }
+
+    /// `/Library/Application Support/MacVPN/Managed` (the sandbox's too: it is only read).
+    fn managed_root(&self) -> Option<PathBuf> {
+        Some(PathBuf::from("/Library/Application Support/MacVPN/Managed"))
     }
 
     fn system_vpn_watch(&self) -> &dyn SystemVpnWatch {

@@ -29,6 +29,9 @@ pub enum ConfigImportError {
     UnknownType,
     /// Native (L2TP / Cisco) export: install it from Finder through macOS Profiles, not into MacVPN.
     NativeProfile,
+    /// A referenced file was refused by the caller's reference check (the managed folder: users other than
+    /// administrators can change it).
+    UntrustedFile(String),
 }
 
 impl ConfigImportError {
@@ -47,6 +50,9 @@ impl ConfigImportError {
             ),
             ConfigImportError::Unsupported(d) => l10n::tr("Directive not supported for import: %@", &[Arg::Str(d)]),
             ConfigImportError::UnknownType => l10n::tr("Cannot detect the config type", &[]),
+            ConfigImportError::UntrustedFile(f) => {
+                l10n::tr("The referenced file can be changed by users other than administrators: %@", &[Arg::Str(f)])
+            }
             ConfigImportError::NativeProfile => l10n::tr(
                 "A .mobileconfig profile cannot be imported into MacVPN. Double-click it in Finder: macOS installs it as a profile, then approve it in System Settings → General → Device Management (Profiles).",
                 &[],
@@ -376,12 +382,26 @@ pub fn kind(file_name: &str, content: &str) -> Result<VPNKind, ConfigImportError
     detect_kind(file_name, content).ok_or(ConfigImportError::UnknownType)
 }
 
+/// The check [`prepare_with`] makes of each resolved reference before it reads it: `false` refuses the file.
+pub type AcceptReference<'a> = &'a dyn Fn(&Path) -> bool;
+
 /// Kind detection, inlining of the referenced files (OpenVPN), then validation.
 pub fn prepare(file_name: &str, content: &str, base_directory: &Path) -> Result<PreparedImport, ConfigImportError> {
+    prepare_with(file_name, content, base_directory, &|_| true)
+}
+
+/// [`prepare`], with `accept` called on each resolved reference (its canonical path) before the file is read; a
+/// refused reference is [`ConfigImportError::UntrustedFile`].
+pub fn prepare_with(
+    file_name: &str,
+    content: &str,
+    base_directory: &Path,
+    accept: AcceptReference<'_>,
+) -> Result<PreparedImport, ConfigImportError> {
     let (meta, content) = take_export_meta(content);
     let kind = kind(file_name, content)?;
     if kind == VPNKind::Openvpn {
-        let result = inline_openvpn_files(content, base_directory)?;
+        let result = inline_openvpn_files_with(content, base_directory, accept)?;
         let validation = OpenVPNValidator.validate_full(&result.config, &Default::default());
         let has_encrypted_key =
             contains_encrypted_key(&result.config) || crate::certificates::openvpn_pkcs12_protected(&result.config);
@@ -427,8 +447,8 @@ fn trim_quotes(s: &str) -> &str {
 
 /// A secret file's lines (inside the config's folder, read the same way, at most 1 KB, UTF-8, trailing CR cut,
 /// no control character). `None`: unreadable or unsuitable.
-fn read_credential_lines(path: &str, base: &Path) -> Option<Vec<String>> {
-    let data = read_inline_data(path, base).ok()?;
+fn read_credential_lines(path: &str, base: &Path, accept: AcceptReference<'_>) -> Option<Vec<String>> {
+    let data = read_inline_data(path, base, accept).ok()?;
     if data.len() > MAX_CREDENTIALS_FILE_SIZE {
         return None;
     }
@@ -446,6 +466,15 @@ fn read_credential_lines(path: &str, base: &Path) -> Option<Vec<String>> {
 /// Turns the OpenVPN directives referring to external files into inline blocks. Only a file inside the config's
 /// folder (also after resolving symlinks), at most 1 MB, in the directive's format can be inlined.
 pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<InlineResult, ConfigImportError> {
+    inline_openvpn_files_with(content, base_directory, &|_| true)
+}
+
+/// [`inline_openvpn_files`] with the reference check of [`prepare_with`].
+pub fn inline_openvpn_files_with(
+    content: &str,
+    base_directory: &Path,
+    accept: AcceptReference<'_>,
+) -> Result<InlineResult, ConfigImportError> {
     // A canonical, UTF-8 base (a base that is not UTF-8 counts as missing).
     let base = std::fs::canonicalize(base_directory)
         .ok()
@@ -454,8 +483,14 @@ pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<Inli
     let mut out: Vec<String> = Vec::new();
     let mut inlined: Vec<String> = Vec::new();
     let mut credentials = ImportedCredentials::default();
+    let mut in_data_block = false;
     for raw in content.split('\n') {
         let line = raw.trim_matches(is_whitespace_or_cr);
+        in_data_block = data_block_after(line, in_data_block);
+        if !in_data_block && is_management_directive(line) {
+            out.push(format!("{DISABLED_ON_IMPORT}{line}"));
+            continue;
+        }
         let tokens: Vec<&str> = swift_str::split(line, " ", usize::MAX, true)
             .into_iter()
             .flat_map(|t| swift_str::split(t, "\t", usize::MAX, true))
@@ -469,7 +504,7 @@ pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<Inli
         // two lines, its content goes to the Keychain (the caller stores it); the line becomes `auth-user-pass`.
         if first == "auth-user-pass" {
             let path = trim_quotes(tokens[1]).to_string();
-            match read_credential_lines(&path, &base) {
+            match read_credential_lines(&path, &base, accept) {
                 Some(lines) if lines.len() == 2 && !lines[0].is_empty() => {
                     credentials.username = Some(lines[0].clone());
                     credentials.password = Some(lines[1].clone());
@@ -484,7 +519,7 @@ pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<Inli
         // (MacVPN passes its own --askpass file).
         if first == "askpass" {
             let path = trim_quotes(tokens[1]).to_string();
-            match read_credential_lines(&path, &base) {
+            match read_credential_lines(&path, &base, accept) {
                 Some(lines) if !lines[0].is_empty() => {
                     credentials.key_password = Some(lines[0].clone());
                     credentials.key_password_file = Some(path);
@@ -496,7 +531,7 @@ pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<Inli
         }
         if first == "pkcs12" {
             let path = trim_quotes(tokens[1]).to_string();
-            let data = read_inline_data(&path, &base)?;
+            let data = read_inline_data(&path, &base, accept)?;
             if !is_pkcs12(&data) {
                 return Err(ConfigImportError::WrongFormat { directive: first, file: path });
             }
@@ -513,7 +548,7 @@ pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<Inli
             continue;
         };
         let path = trim_quotes(tokens[1]).to_string();
-        let data = read_inline_file(&path, &base, &first)?;
+        let data = read_inline_file(&path, &base, &first, accept)?;
         let body = if PEM_BLOCK_DIRECTIVES.contains(&first.as_str()) {
             // Windows line ends are fine for OpenSSL's PEM reader; the inlined blocks get `\n`.
             pem_blocks(&data.replace("\r\n", "\n"), format, first == "key")
@@ -536,6 +571,30 @@ pub fn inline_openvpn_files(content: &str, base_directory: &Path) -> Result<Inli
     Ok(InlineResult { config: out.join("\n"), inlined_files: inlined, credentials })
 }
 
+/// The prefix that comments out a directive the import disables (see [`is_management_directive`]).
+pub const DISABLED_ON_IMPORT: &str = "# [disabled on import] ";
+
+/// A `management*` directive line (OpenVPN GUI pre-logon profiles carry them). The app runs OpenVPN with its own
+/// management interface and the validator forbids these names, so the import comments them out rather than
+/// refusing a profile that is otherwise fine.
+fn is_management_directive(line: &str) -> bool {
+    let first = line.split([' ', '\t']).next().unwrap_or_default();
+    let name = first.strip_prefix("--").unwrap_or(first);
+    name.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("management"))
+}
+
+/// Whether the next line is inside an inline data block (`<ca>` … `</ca>`), after `line`. A `<connection>` block
+/// holds directives, not data, so it does not count.
+fn data_block_after(line: &str, in_data_block: bool) -> bool {
+    if in_data_block {
+        return !line.starts_with("</");
+    }
+    let Some(tag) = line.strip_prefix('<').and_then(|t| t.strip_suffix('>')) else {
+        return false;
+    };
+    !tag.starts_with('/') && !tag.eq_ignore_ascii_case("connection")
+}
+
 /// One entry per file, even if several directives inline it (`cert user.pem` + `key user.pem`).
 fn push_unique(list: &mut Vec<String>, path: String) {
     if !list.contains(&path) {
@@ -543,8 +602,13 @@ fn push_unique(list: &mut Vec<String>, path: String) {
     }
 }
 
-fn read_inline_file(path: &str, base: &Path, directive: &str) -> Result<String, ConfigImportError> {
-    swift_str::string_from_utf8_data(read_inline_data(path, base)?)
+fn read_inline_file(
+    path: &str,
+    base: &Path,
+    directive: &str,
+    accept: AcceptReference<'_>,
+) -> Result<String, ConfigImportError> {
+    swift_str::string_from_utf8_data(read_inline_data(path, base, accept)?)
         .ok_or_else(|| ConfigImportError::WrongFormat { directive: directive.to_string(), file: path.to_string() })
 }
 
@@ -554,7 +618,7 @@ fn read_inline_file(path: &str, base: &Path, directive: &str) -> Result<String, 
 /// both before the file system is asked ([`fsx::join_reference`], [`fsx::names_a_stream`]); a path that is not
 /// lexically below the folder, or that leads through a symlink or junction, is outside before anything is followed
 /// ([`fsx::canonicalize_reference`]), and the canonical result is checked for a stream again.
-fn read_inline_data(path: &str, base: &Path) -> Result<Vec<u8>, ConfigImportError> {
+fn read_inline_data(path: &str, base: &Path, accept: AcceptReference<'_>) -> Result<Vec<u8>, ConfigImportError> {
     // `realpath` takes a C string: it ends at the first NUL.
     let reference = path.split('\0').next().unwrap_or_default();
     let Some(joined) = fsx::join_reference(base, reference) else {
@@ -583,6 +647,9 @@ fn read_inline_data(path: &str, base: &Path) -> Result<Vec<u8>, ConfigImportErro
     }
     if fsx::names_a_stream(&resolved) {
         return Err(ConfigImportError::MissingFile(path.to_string()));
+    }
+    if !accept(&resolved) {
+        return Err(ConfigImportError::UntrustedFile(path.to_string()));
     }
     let missing = || ConfigImportError::MissingFile(path.to_string());
     // Not a regular file (or unreadable): missing.

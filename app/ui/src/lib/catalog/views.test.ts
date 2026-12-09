@@ -228,6 +228,10 @@ test('the Team badge and the pending removal, in the menu and in the folder rows
   const row = await html('../MenuRow.svelte', { row: menuRow, now: 0, onToggle: noop });
   assert.match(row, /class="team-badge[^"]*"[^>]*>Team</);
   assert.match(row, /Removed from the team catalog — disappears after you disconnect/);
+  const managed = await html('../MenuRow.svelte', { row: { ...menuRow, catalog: { ...badge, managed: true } }, now: 0, onToggle: noop });
+  assert.match(managed, /title="Managed by your organisation"[^>]*>Managed</);
+  assert.match(managed, /Removed from the managed folder — disappears after you disconnect/);
+  assert.doesNotMatch(managed, />Team<|team catalog/);
   const own = await html('../MenuRow.svelte', { row: { ...menuRow, catalog: null }, now: 0, onToggle: noop });
   assert.doesNotMatch(own, /team-badge|Removed from the team catalog/);
   const folder = {
@@ -286,4 +290,32 @@ test('a read-only editor: the note, every field disabled, only the risky checkbo
   assert.match(form, /Managed by the team catalog “Acme VPN”/);
   assert.match(form, /<fieldset class="lock" disabled/);
   assert.match(form.match(/<button[^>]*class="primary"[^>]*>/)?.[0] ?? '', /disabled/, 'nothing to save');
+});
+
+test('a file source of another kind of computer: its status, the message and "Choose File…"', async () => {
+  assert.deepEqual(statusOf({ status: 'sourceNotUsable' }), { text: 'Not usable on this computer', severity: 'warn' });
+  const message = 'The source is not usable on this computer. Choose the catalog file.';
+  assert.deepEqual(refreshLine({ id: 'a', outcome: 'sourceNotUsable', applied: null, error: message }), { text: message, severity: 'warn' });
+  const foreign = { ...sub, status: 'sourceNotUsable', source: 'team.macvpncatalog', error: message };
+  const props = { connections: 0, language: 'en', onback: noop, onrefresh: noop, onedit: noop, onunsubscribe: noop, oncredentials: noop };
+  const detail = await html('./CatalogDetail.svelte', { ...props, sub: foreign });
+  assert.ok(detail.includes(message));
+  assert.match(detail, /<button[^>]*class="choose-file[^"]*"[^>]*>Choose File…<\/button>/);
+  assert.doesNotMatch(await html('./CatalogDetail.svelte', { ...props, sub }), /class="choose-file/, 'only for that status');
+  // The source edit starts on the file.
+  const edit = await html('./EditDialog.svelte', { name: 'Acme VPN', mode: 'source', fileFirst: true, onchoosefile: noop, onsave: noop, oncancel: noop });
+  assert.match(edit, /value="file"[^>]*checked|checked[^>]*value="file"/);
+
+  // The add dialog: the pasted string's file is on another kind of computer.
+  const form = {
+    ...emptyForm(),
+    subscription: SUBSCRIPTION,
+    parsed: { kind: 'file', source: 'team.macvpncatalog', fingerprint: FINGERPRINT, foreignFile: true },
+  };
+  const out = await dialog({ form });
+  assert.match(out, /This subscription points to a file on another kind of computer\. Choose the catalog file on this computer\./);
+  assert.match(out, /<button[^>]*class="choose-file"[^>]*>Choose File…<\/button>/);
+  assert.match(checkButton(out), /disabled/);
+  assert.doesNotMatch(out, /The address is not valid/);
+  assert.doesNotMatch(checkButton(await dialog({ form: { ...form, fileName: 'team.macvpncatalog' } })), /disabled/);
 });

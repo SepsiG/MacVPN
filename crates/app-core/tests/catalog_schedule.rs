@@ -62,6 +62,17 @@ fn wake_launch_unlock_and_manual_run_despite_the_back_off_and_the_timer_does_not
     assert!(is_due(RefreshTrigger::Timer, next, t + 32 * MIN));
 }
 
+/// The scheduler sleeps until the earliest due refresh (at least a second, so a round that could not record its
+/// attempt never spins), or until a request when nothing is due.
+#[test]
+fn the_scheduler_waits_until_the_earliest_due_time() {
+    let t = Instant::now();
+    assert_eq!(scheduler_wait(None, t), None, "nothing due: until a request");
+    assert_eq!(scheduler_wait(Some(t + 5 * MIN), t), Some(5 * MIN));
+    assert_eq!(scheduler_wait(Some(t), t), Some(MIN_SCHEDULER_WAIT));
+    assert_eq!(scheduler_wait(Some(t), t + MIN), Some(MIN_SCHEDULER_WAIT), "overdue");
+}
+
 // MARK: - the service's rounds
 
 fn subscribed() -> (CatalogFixture, Publisher) {
@@ -177,35 +188,147 @@ fn the_scheduler_loop_starts_with_launch_and_takes_wake_requests() {
     let clock = Cell::new(t);
     // Elapsed (1 min: not due), a wake request, elapsed again (not due), stop.
     let script = RefCell::new(VecDeque::from([Some(None), Some(Some(RefreshTrigger::Wake)), Some(None), None]));
-    let waits = Cell::new(0);
+    let waits = RefCell::new(Vec::new());
     f.service.run_scheduler(
         || clock.get(),
         |d| {
-            assert_eq!(d, SCHEDULER_WAKE);
-            waits.set(waits.get() + 1);
+            waits.borrow_mut().push(d);
             clock.set(clock.get() + MIN);
             script.borrow_mut().pop_front().unwrap()
         },
     );
-    assert_eq!(waits.get(), 4);
+    // Each wait lasts until the next refresh is due: 15 minutes after the launch round, 14 a minute later, 15 after
+    // the wake round's refresh, 14 again.
+    assert_eq!(*waits.borrow(), [Some(15 * MIN), Some(14 * MIN), Some(15 * MIN), Some(14 * MIN)]);
     assert_eq!(f.fetcher.calls(), calls + 2, "the launch round and the wake round");
+}
+
+/// Without a subscription (or while locked) nothing is ever due: the scheduler sleeps until a request (wake, unlock,
+/// a new subscription), never on a timer.
+#[test]
+fn without_subscriptions_the_scheduler_never_wakes_on_a_timer() {
+    let f = CatalogFixture::new();
+    let t = Instant::now();
+    let script = RefCell::new(VecDeque::from([Some(Some(RefreshTrigger::Wake)), None]));
+    let waits = RefCell::new(Vec::new());
+    f.service.run_scheduler(
+        || t,
+        |d| {
+            waits.borrow_mut().push(d);
+            script.borrow_mut().pop_front().unwrap()
+        },
+    );
+    assert_eq!(*waits.borrow(), [None, None]);
+
+    let (f, _) = subscribed();
+    f.vault.lock();
+    let script = RefCell::new(VecDeque::from([None]));
+    let waits = RefCell::new(Vec::new());
+    f.service.run_scheduler(
+        || t,
+        |d| {
+            waits.borrow_mut().push(d);
+            script.borrow_mut().pop_front().unwrap()
+        },
+    );
+    assert_eq!(*waits.borrow(), [None], "locked: the unlock asks for a round");
+}
+
+/// A subscription added (or restored) while the scheduler sleeps without a timer wakes it, so it plans the new
+/// subscription's next refresh.
+#[test]
+fn a_new_subscription_wakes_a_scheduler_that_waits_without_a_timer() {
+    let f = CatalogFixture::new();
+    let service = f.service.clone();
+    let waiter = std::thread::spawn(move || {
+        let started = Instant::now();
+        (service.wait_for_trigger(None), started.elapsed())
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let p = Publisher::new();
+    f.fetcher.serve(p.seal(1, &payload(&[(1, "One")])));
+    let (_, pending) = f
+        .service
+        .preview(SubscribeInput {
+            source: CatalogSource::File(share_file("acme.macvpncatalog")),
+            team_key: TeamKey::from_bytes(p.team.as_bytes()).unwrap(),
+            fingerprint: p.admin.public().fingerprint(),
+            bearer: None,
+            catalog_id: None,
+            min_version: None,
+        })
+        .unwrap();
+    f.service.confirm(pending).unwrap();
+    let (woken, waited) = waiter.join().unwrap();
+    assert_eq!(woken, Some(None), "a timer round that plans again");
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    // A restore outside the service asks the same way.
+    let service = f.service.clone();
+    let waiter = std::thread::spawn(move || service.wait_for_trigger(None));
+    std::thread::sleep(Duration::from_millis(50));
+    f.service.reschedule();
+    assert_eq!(waiter.join().unwrap(), Some(None));
+}
+
+/// A vault that cannot be read (damaged, not locked) is tried again after the first back-off step, never left
+/// without a timer; only a locked vault waits for the unlock.
+#[test]
+fn an_unreadable_vault_is_tried_again_after_the_first_back_off_step() {
+    let (f, _) = subscribed();
+    f.vault
+        .with(|v| {
+            v.connection().execute("UPDATE catalog_subscriptions SET json = 'damaged'", ()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let t = Instant::now();
+    let script = RefCell::new(VecDeque::from([None]));
+    let waits = RefCell::new(Vec::new());
+    f.service.run_scheduler(
+        || t,
+        |d| {
+            waits.borrow_mut().push(d);
+            script.borrow_mut().pop_front().unwrap()
+        },
+    );
+    assert_eq!(*waits.borrow(), [Some(BACKOFF_START)]);
+}
+
+/// A "Refresh now" plans the scheduler again (a failure retries after the back-off, not at the old due time); the
+/// scheduler's own refreshes do not, or every round would be followed by another.
+#[test]
+fn a_manual_refresh_replans_the_scheduler_and_its_own_refreshes_do_not() {
+    let (f, _) = subscribed();
+    // The subscription's own replan.
+    assert_eq!(f.service.wait_for_trigger(Some(Duration::from_secs(5))), Some(None));
+    f.fetcher.fail(CatalogError::Unavailable("acme.macvpncatalog".into()));
+    for trigger in [RefreshTrigger::Timer, RefreshTrigger::Launch, RefreshTrigger::Wake, RefreshTrigger::Unlock] {
+        f.service.refresh(catalog_id(), trigger);
+        let started = Instant::now();
+        assert_eq!(f.service.wait_for_trigger(Some(Duration::from_millis(200))), Some(None));
+        assert!(started.elapsed() >= Duration::from_millis(200), "{trigger:?}: no replan");
+    }
+    f.service.refresh(catalog_id(), RefreshTrigger::Manual);
+    let started = Instant::now();
+    assert_eq!(f.service.wait_for_trigger(Some(Duration::from_secs(5))), Some(None));
+    assert!(started.elapsed() < Duration::from_secs(1), "replanned at once");
 }
 
 #[test]
 fn wait_for_trigger_returns_requests_and_the_stop() {
     let (f, _) = subscribed();
-    assert_eq!(f.service.wait_for_trigger(Duration::from_millis(20)), Some(None));
+    assert_eq!(f.service.wait_for_trigger(Some(Duration::from_millis(20))), Some(None));
     f.service.wake();
-    assert_eq!(f.service.wait_for_trigger(Duration::from_secs(5)), Some(Some(RefreshTrigger::Wake)));
+    assert_eq!(f.service.wait_for_trigger(Some(Duration::from_secs(5))), Some(Some(RefreshTrigger::Wake)));
     f.service.unlocked();
-    assert_eq!(f.service.wait_for_trigger(Duration::from_secs(5)), Some(Some(RefreshTrigger::Unlock)));
+    assert_eq!(f.service.wait_for_trigger(Some(Duration::from_secs(5))), Some(Some(RefreshTrigger::Unlock)));
     let service = f.service.clone();
-    let waiter = std::thread::spawn(move || service.wait_for_trigger(Duration::from_secs(30)));
+    let waiter = std::thread::spawn(move || service.wait_for_trigger(Some(Duration::from_secs(30))));
     std::thread::sleep(Duration::from_millis(50));
     f.service.wake();
     assert_eq!(waiter.join().unwrap(), Some(Some(RefreshTrigger::Wake)));
     f.service.stop_scheduler();
-    assert_eq!(f.service.wait_for_trigger(Duration::from_secs(5)), None);
+    assert_eq!(f.service.wait_for_trigger(Some(Duration::from_secs(5))), None);
 }
 
 #[test]
@@ -277,5 +400,5 @@ fn the_scheduler_thread_stops_promptly_and_a_stop_before_the_start_skips_the_lau
     let stopping = Instant::now();
     f.service.stop_scheduler();
     handle.join().unwrap();
-    assert!(stopping.elapsed() < Duration::from_secs(2), "not after the 30 s wake");
+    assert!(stopping.elapsed() < Duration::from_secs(2), "not after the next due time");
 }

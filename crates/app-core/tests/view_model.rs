@@ -781,6 +781,7 @@ fn catalog_connections_carry_the_team_badge() {
         name: "Acme VPN".into(),
         pending_removal: true,
         profile_outdated: false,
+        managed: false,
     };
     vm.set_catalog_badges(&std::collections::HashMap::from([(uuid_string(&a.id), badge.clone())]));
     assert_eq!(vm.rows.iter().find(|r| r.name == "Office").unwrap().catalog, Some(badge));

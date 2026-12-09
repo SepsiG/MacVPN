@@ -13,12 +13,15 @@
     folder,
     collapsed,
     team = false,
+    managed = false,
     ontoggle,
   }: {
     folder: FolderTreeRow;
     collapsed: boolean;
     /// A team catalog's root folder: the "Team" badge.
     team?: boolean;
+    /// The managed folder's root: the badge says "Managed".
+    managed?: boolean;
     ontoggle: () => void;
   } = $props();
 
@@ -29,7 +32,7 @@
   <Icon name="chevron" class="chevron" />
   <FolderIcon color={folder.color} open={!collapsed} size={17} />
   <span class="name">{folder.name}</span>
-  {#if team}<TeamBadge name={folder.name} />{/if}
+  {#if team}<TeamBadge name={folder.name} {managed} />{/if}
   {#if badge.count !== null || badge.dot}
     <span class="badge {badge.dot ?? ''}" role="img" aria-label={tr('%lld active', badge.count ?? 0)}>
       {#if badge.dot}<span class="dot"></span>{/if}

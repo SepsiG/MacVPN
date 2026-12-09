@@ -32,6 +32,7 @@ use macvpn_core::models::{
 };
 use macvpn_core::native::NativeKind;
 use macvpn_core::ranking::ConnectionRanking;
+use macvpn_core::status::RootStatus;
 use macvpn_core::validators::{ConfigValidator, OpenVPNValidator, SSTPConfig, SSTPValidator};
 use macvpn_core::vault::{FolderNode, FolderTree, TreeEntry, order_tree};
 use serde::Serialize;
@@ -90,6 +91,49 @@ pub enum TunnelSource {
     Helper { id: Uuid, kind: VPNKind, iface: Option<String>, ip: Option<String>, since: Option<f64> },
     /// A native service (managed native connection or system VPN).
     Native { service_id: String },
+}
+
+/// How long after start the manager asks for the status although it has no root-backed connection, so a
+/// pre-logon connection handed over at sign-in appears (seconds).
+pub const PRELOGON_WINDOW: f64 = 120.0;
+
+/// WinVPN: the connection started on the Windows sign-in screen and handed to this user (spec
+/// `2026-12-09-win-prelogon-design.md` 3.4). Not stored, not editable; shown as its own row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrelogonEntry {
+    /// The connection's id in the service (also its row id and the key of its prompts).
+    pub id: Uuid,
+    /// The config's name (the file name without its extension).
+    pub name: String,
+    /// Its state: the service's report (connected, connecting, or failed once its tunnel ended), with the app's
+    /// overlays: waiting for the code while the app's prompt for it is open, disconnecting while the row's
+    /// Disconnect runs.
+    pub state: ConnectionState,
+    /// The tunnel's interface (live traffic).
+    pub iface: Option<String>,
+}
+
+impl PrelogonEntry {
+    /// A connection value carrying only the entry's id, name and kind (always OpenVPN), for the code prompt and the
+    /// log, which take a connection. It is never stored.
+    pub fn connection(&self) -> Connection {
+        Connection::with_id(self.id, self.name.clone(), VPNKind::Openvpn, Date::now())
+    }
+
+    /// Still coming up (connecting, or waiting for the server's code): the bridge's prompts are watched.
+    fn coming_up(&self) -> bool {
+        matches!(self.state, ConnectionState::Connecting | ConnectionState::AwaitingAuth(_))
+    }
+}
+
+/// The pre-logon connection in a status answer: marked with its name, and not one of the app's own (`known`).
+pub fn prelogon_entry(root: &[RootStatus], known: &HashSet<Uuid>) -> Option<PrelogonEntry> {
+    root.iter().find(|s| s.prelogon.is_some() && !known.contains(&s.id)).map(|s| PrelogonEntry {
+        id: s.id,
+        name: s.prelogon.clone().unwrap_or_default(),
+        state: s.connection_state(),
+        iface: s.iface.clone(),
+    })
 }
 
 /// How a managed native connection maps to the listed services.
@@ -425,6 +469,14 @@ struct Inner {
     /// Failures the user has seen ([`ConnectionManager::acknowledge_failures`]): a failed or disconnected report
     /// shows as `disconnected` until the next connect, so a seen failure does not come back at the next refresh.
     seen_failures: HashSet<String>,
+    /// WinVPN's pre-logon connection, as the last status answer reported it (not part of `states`).
+    prelogon: Option<PrelogonEntry>,
+    /// The pre-logon connection's bridge watch (its id, the watcher's id) while it comes up: a challenge left open
+    /// at the handover is asked with the code prompt.
+    prelogon_watch: Option<(Uuid, u64)>,
+    /// The pre-logon connection being taken down ([`ConnectionManager::disconnect_prelogon`]): a refresh meanwhile
+    /// keeps it `disconnecting`.
+    prelogon_down: Option<Uuid>,
 }
 
 impl Inner {
@@ -457,19 +509,48 @@ impl Inner {
         }
     }
 
-    /// The "waiting for authentication" state (`None`: back to `connecting`).
+    /// The pre-logon entry whose row id is `key`.
+    fn prelogon_mut(&mut self, key: &str) -> Option<&mut PrelogonEntry> {
+        self.prelogon.as_mut().filter(|p| uuid_string(&p.id) == key)
+    }
+
+    /// `key` is one of the app's own connections, a listed system VPN, or the current pre-logon entry.
+    fn knows(&self, key: &str) -> bool {
+        self.prelogon.as_ref().is_some_and(|p| uuid_string(&p.id) == key)
+            || self.system_services.iter().any(|s| s.id == key)
+            || self.connections.iter().any(|c| uuid_string(&c.id) == key)
+    }
+
+    /// The "waiting for authentication" state (`None`: back to `connecting`). The pre-logon connection keeps it in
+    /// its entry, never in `states`. A wait for a key the app does not know (a late report of the bridge watcher of
+    /// a pre-logon row that is gone) is ignored.
     fn set_awaiting(&mut self, key: &str, wait: Option<AuthWait>) {
-        match wait {
+        if wait.is_some() && !self.knows(key) {
+            return;
+        }
+        let next = match wait {
             Some(wait) => {
                 self.auth_waits.insert(key.to_string(), wait);
-                self.states.insert(key.to_string(), ConnectionState::AwaitingAuth(wait));
+                Some(ConnectionState::AwaitingAuth(wait))
             }
             None => {
                 self.auth_waits.remove(key);
-                if matches!(self.states.get(key), Some(ConnectionState::AwaitingAuth(_))) {
-                    self.states.insert(key.to_string(), ConnectionState::Connecting);
-                }
+                None
             }
+        };
+        let current = match self.prelogon_mut(key) {
+            Some(p) => Some(&mut p.state),
+            None => match next {
+                // A new state of one of the app's own keys: it may not have one yet.
+                Some(_) => Some(self.states.entry(key.to_string()).or_insert(ConnectionState::Connecting)),
+                None => self.states.get_mut(key),
+            },
+        };
+        let Some(current) = current else { return };
+        match next {
+            Some(state) => *current = state,
+            None if matches!(current, ConnectionState::AwaitingAuth(_)) => *current = ConnectionState::Connecting,
+            None => {}
         }
     }
 
@@ -600,8 +681,58 @@ impl Inner {
             .collect()
     }
 
+    /// The connections' states with the pre-logon connection's (it is not in `states`).
+    fn all_states(&self) -> impl Iterator<Item = &ConnectionState> {
+        self.states.values().chain(self.prelogon.as_ref().map(|p| &p.state))
+    }
+
     fn has_active(&self) -> bool {
-        self.states.values().any(ConnectionState::is_active)
+        self.all_states().any(ConnectionState::is_active)
+    }
+
+    /// Replaces the pre-logon entry with `next`. A drop or a failure seen on the way is queued as for the app's own
+    /// connections; a bridge watch that no longer fits the entry is told to stop in the same locked section, so it
+    /// cannot set a state afterwards ([`ConnectionManager::sync_prelogon_watch`] then removes it).
+    fn replace_prelogon(&mut self, next: Option<PrelogonEntry>) {
+        if let (Some(previous), Some(next)) = (&self.prelogon, &next)
+            && previous.id == next.id
+            && self.prelogon_down != Some(next.id)
+            && let ConnectionState::Failed(reason) = &next.state
+        {
+            let (connection_id, name) = (uuid_string(&next.id), next.name.clone());
+            match &previous.state {
+                ConnectionState::Connected { .. } => {
+                    self.queued_events.push(ConnectionEvent::Dropped { connection_id, name });
+                }
+                ConnectionState::Connecting | ConnectionState::AwaitingAuth(_) => {
+                    self.queued_events.push(ConnectionEvent::Failed { connection_id, name, reason: reason.clone() });
+                }
+                _ => {}
+            }
+        }
+        self.prelogon = next;
+        let wanted = self.prelogon.as_ref().filter(|p| p.coming_up()).map(|p| p.id);
+        if let Some((id, watch)) = self.prelogon_watch
+            && wanted != Some(id)
+            && let Some(w) = self.auth_watchers.get(&uuid_string(&id)).filter(|w| w.id == watch)
+        {
+            w.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The pre-logon entry of a status answer: a code prompt open for it keeps it waiting, a disconnect in flight
+    /// keeps it disconnecting.
+    fn next_prelogon(&self, root: &[RootStatus]) -> Option<PrelogonEntry> {
+        let known: HashSet<Uuid> = self.connections.iter().map(|c| c.id).collect();
+        let mut entry = prelogon_entry(root, &known)?;
+        if self.prelogon_down == Some(entry.id) && entry.state.is_active() {
+            entry.state = ConnectionState::Disconnecting;
+        } else if entry.state == ConnectionState::Connecting
+            && let Some(wait) = self.auth_waits.get(&uuid_string(&entry.id))
+        {
+            entry.state = ConnectionState::AwaitingAuth(*wait);
+        }
+        Some(entry)
     }
 
     /// The folder tree; a stored tree that is not one (never written by the stores) shows everything at the root.
@@ -655,6 +786,8 @@ pub struct ManagerSnapshot {
     pub connecting: bool,
     /// The folder tree and the placements (spec 3).
     pub folders: FolderSnapshot,
+    /// WinVPN's pre-logon connection, when this user has one (not part of `items`).
+    pub prelogon: Option<PrelogonEntry>,
 }
 
 /// What [`ConnectionManager::reload`] reads from the configs, by row id: the server hosts, the platform's reasons
@@ -683,12 +816,16 @@ pub struct ConnectionManager {
     /// The earliest certificate expiry (`notAfter`, Unix seconds) of each managed connection's config
     /// ([`Self::certificate_expiry`]), by row id: read by [`Self::reload`] like [`Self::server_hosts`].
     certificate_expiry: RwLock<Arc<HashMap<String, i64>>>,
+    /// When the manager was made, on the clock's monotonic time ([`Clock::monotonic`]: a wall clock set back must
+    /// not stretch the window): the status is asked for [`PRELOGON_WINDOW`] after it for a pre-logon connection.
+    started: Duration,
 }
 
 impl ConnectionManager {
     pub fn new(deps: Dependencies) -> Arc<Self> {
         let ranking = deps.ranking_store.as_ref().map(|s| s.load()).unwrap_or_default();
         let system_otp = deps.system_otp_store.as_ref().map(|s| s.load()).unwrap_or_default();
+        let started = deps.clock.monotonic();
         Arc::new_cyclic(|this| ConnectionManager {
             deps,
             inner: Mutex::new(Inner { ranking, system_otp, ..Inner::default() }),
@@ -701,6 +838,7 @@ impl ConnectionManager {
             server_hosts: RwLock::default(),
             unsupported: RwLock::default(),
             certificate_expiry: RwLock::default(),
+            started,
         })
     }
 
@@ -1019,7 +1157,7 @@ impl ConnectionManager {
     /// Every active connection is connected (none connecting, disconnecting or waiting for authentication): the
     /// poller may slow down while no window is shown.
     pub fn active_settled(&self) -> bool {
-        self.read(|i| i.states.values().filter(|s| s.is_active()).all(ConnectionState::is_connected))
+        self.read(|i| i.all_states().filter(|s| s.is_active()).all(ConnectionState::is_connected))
     }
 
     /// Live traffic of a native service: the platform's [`NativeController::traffic`] (`None` on macOS).
@@ -1052,6 +1190,20 @@ impl ConnectionManager {
             }
             for s in i.system_services.iter().filter(|s| connected(&s.id)) {
                 out.push(Tunnel { key: s.id.clone(), source: TunnelSource::Native { service_id: s.id.clone() } });
+            }
+            if let Some(p) = &i.prelogon
+                && let ConnectionState::Connected { ip, since } = &p.state
+            {
+                out.push(Tunnel {
+                    key: uuid_string(&p.id),
+                    source: TunnelSource::Helper {
+                        id: p.id,
+                        kind: VPNKind::Openvpn,
+                        iface: p.iface.clone(),
+                        ip: ip.clone(),
+                        since: since.map(|d| d.time_interval_since_1970()),
+                    },
+                });
             }
             out
         })
@@ -1104,16 +1256,87 @@ impl ConnectionManager {
                 status_error: i.status_error.clone(),
                 has_active: i.has_active(),
                 has_failure: i.states.values().any(|s| matches!(s, ConnectionState::Failed(_))),
-                awaiting_auth: i.states.values().any(|s| matches!(s, ConnectionState::AwaitingAuth(_))),
-                connecting: i.states.values().any(|s| matches!(s, ConnectionState::Connecting)),
+                awaiting_auth: i.all_states().any(|s| matches!(s, ConnectionState::AwaitingAuth(_))),
+                connecting: i.all_states().any(|s| matches!(s, ConnectionState::Connecting)),
                 folders: FolderSnapshot {
                     enabled: self.deps.folders.is_some(),
                     folders: i.folders.clone(),
                     entries: i.ordered_tree(&i.folder_tree(), now),
                     placements: i.placements.clone(),
                 },
+                prelogon: i.prelogon.clone(),
             }
         })
+    }
+
+    /// WinVPN's pre-logon connection, if this user has one.
+    pub fn prelogon(&self) -> Option<PrelogonEntry> {
+        self.read(|i| i.prelogon.clone())
+    }
+
+    /// Takes the pre-logon connection down (the row's Disconnect, also of a failed row: `down` makes the service
+    /// forget it), then refreshes. A code prompt still open for it is closed first. A failed `down` is reported as
+    /// a [`ConnectionEvent::Failed`] of the row, as for the app's own connections.
+    pub fn disconnect_prelogon(&self) -> Result<(), String> {
+        let Some((id, name)) = self.mutate(|i| {
+            let mut p = i.prelogon.clone()?;
+            p.state = ConnectionState::Disconnecting;
+            let found = (p.id, p.name.clone());
+            i.prelogon_down = Some(p.id);
+            i.replace_prelogon(Some(p));
+            Some(found)
+        }) else {
+            return Err("unknown connection".to_string());
+        };
+        self.sync_prelogon_watch();
+        let result = self.deps.helper.down(VPNKind::Openvpn, &id);
+        self.mutate(|i| {
+            i.prelogon_down = None;
+            // Down: the row goes now, so a status query failing next (it keeps the row as it was) cannot leave it
+            // disconnecting.
+            if result.is_ok() && i.prelogon.as_ref().is_some_and(|p| p.id == id) {
+                i.replace_prelogon(None);
+            }
+        });
+        if let Err(reason) = &result {
+            let connection_id = uuid_string(&id);
+            self.emit(vec![ConnectionEvent::Failed { connection_id, name, reason: reason.clone() }]);
+        }
+        self.refresh();
+        result
+    }
+
+    /// Starts the bridge watch of the pre-logon connection while it comes up (a code the sign-in screen still
+    /// waited for is asked with the app's prompt), and stops it once it is up, gone or being taken down.
+    fn sync_prelogon_watch(&self) {
+        let (stop, start) = {
+            let mut i = self.lock();
+            let want = i.prelogon.as_ref().filter(|p| p.coming_up()).map(|p| p.id);
+            if want == i.prelogon_watch.map(|(id, _)| id) {
+                return;
+            }
+            let stop = i.prelogon_watch.take();
+            if let Some((id, _)) = &stop {
+                let key = uuid_string(id);
+                i.auth_cancelled.remove(&key);
+                i.auth_timed_out.remove(&key);
+            }
+            let start = match i.prelogon.as_ref().filter(|p| p.coming_up()).map(PrelogonEntry::connection) {
+                Some(c) => {
+                    let (watch, flag) = self.register_auth_watch(&mut i, &c);
+                    i.prelogon_watch = Some((c.id, watch));
+                    Some((c, flag))
+                }
+                None => None,
+            };
+            (stop, start)
+        };
+        if let Some((id, watch)) = stop {
+            self.stop_auth_watch(&uuid_string(&id), watch);
+        }
+        if let Some((c, flag)) = start {
+            self.spawn_auth_watch(c, flag);
+        }
     }
 
     /// The managed connection or system VPN with this key.
@@ -1463,10 +1686,14 @@ impl ConnectionManager {
     }
 
     pub fn refresh(&self) {
-        let (start, has_root) = {
+        let in_window =
+            self.deps.clock.monotonic().saturating_sub(self.started) < Duration::from_secs_f64(PRELOGON_WINDOW);
+        let (start, has_root, watch_prelogon) = {
             let mut i = self.lock();
             i.epoch += 1;
-            (i.epoch, i.connections.iter().any(|c| !c.kind.is_native()))
+            let has_root = i.connections.iter().any(|c| !c.kind.is_native());
+            let watch = self.deps.helper.may_report_prelogon() && (i.prelogon.is_some() || in_window);
+            (i.epoch, has_root, watch)
         };
         let mut failure: Option<String> = None;
         let root = if has_root {
@@ -1477,6 +1704,9 @@ impl ConnectionManager {
                     None
                 }
             }
+        } else if watch_prelogon {
+            // Only for a pre-logon connection: a failed query is no status error (and keeps the row as it was).
+            self.deps.helper.status().ok()
         } else {
             // No root-backed connection: no query (sudo), and no error.
             Some(Vec::new())
@@ -1698,6 +1928,10 @@ impl ConnectionManager {
                 }
             }
             i.states = next;
+            if let Some(root) = &root {
+                let next = i.next_prelogon(root);
+                i.replace_prelogon(next);
+            }
             self.settle_successes(i, now);
             let events = std::mem::take(&mut i.queued_events);
             let seen = services.as_ref().map(|_| i.installed_native_ids.clone());
@@ -1705,6 +1939,7 @@ impl ConnectionManager {
         });
         let saves = std::mem::take(&mut self.lock().ready_saves);
         self.write_saves(saves);
+        self.sync_prelogon_watch();
         let Some((events, seen, to_stop, user_stops)) = applied else { return };
         for key in &user_stops {
             self.user_disconnected(key, DisconnectCause::User);
@@ -2165,6 +2400,9 @@ impl ConnectionManager {
                 self.disconnect(&c);
             }
         }
+        if self.prelogon().is_some_and(|p| p.state.is_active()) {
+            let _ = self.disconnect_prelogon();
+        }
     }
 
     // MARK: - MFA
@@ -2485,22 +2723,28 @@ impl ConnectionManager {
     /// Watches the state file during an OpenVPN `up`. The returned ID stops it (a late `up` cannot stop the
     /// watcher of a newer connect).
     fn start_auth_watch(&self, c: &Connection) -> u64 {
-        let key = uuid_string(&c.id);
+        let (id, stop) = self.register_auth_watch(&mut self.lock(), c);
+        self.spawn_auth_watch(c.clone(), stop);
+        id
+    }
+
+    /// Records a new watcher of `c` (stopping an older one) and returns its ID and stop flag.
+    fn register_auth_watch(&self, i: &mut Inner, c: &Connection) -> (u64, Arc<AtomicBool>) {
         let id = self.next_watch_id.fetch_add(1, Ordering::SeqCst);
         let stop = Arc::new(AtomicBool::new(false));
-        {
-            let mut i = self.lock();
-            if let Some(old) = i.auth_watchers.insert(key, Watcher { id, stop: stop.clone() }) {
-                old.stop.store(true, Ordering::SeqCst);
-            }
+        if let Some(old) = i.auth_watchers.insert(uuid_string(&c.id), Watcher { id, stop: stop.clone() }) {
+            old.stop.store(true, Ordering::SeqCst);
         }
+        (id, stop)
+    }
+
+    /// Runs a registered watcher ([`Self::register_auth_watch`]) on its own thread until its flag is set.
+    fn spawn_auth_watch(&self, c: Connection, stop: Arc<AtomicBool>) {
         let this = self.this.clone();
-        let c = c.clone();
         std::thread::Builder::new()
             .name("macvpn-auth-watch".into())
             .spawn(move || Self::watch_auth(&this, &c, &stop))
             .ok();
-        id
     }
 
     fn stop_auth_watch(&self, key: &str, id: u64) {

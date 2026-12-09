@@ -194,11 +194,11 @@ fn framed(config: &str, secrets: &str) -> Vec<u8> {
 }
 
 fn alice() -> Caller {
-    Caller { sid: "S-1-5-21-1-2-3-1001".into() }
+    Caller { sid: "S-1-5-21-1-2-3-1001".into(), session: None }
 }
 
 fn bob() -> Caller {
-    Caller { sid: "S-1-5-21-1-2-3-1002".into() }
+    Caller { sid: "S-1-5-21-1-2-3-1002".into(), session: None }
 }
 
 fn out(r: &Response) -> String {
@@ -216,9 +216,9 @@ fn apply_body(luid: u64, mode: DnsMode) -> Vec<u8> {
 }
 
 #[test]
-fn the_version_is_2() {
+fn the_version_is_3() {
     let f = fixture(true);
-    assert_eq!(out(&f.s.handle(&alice(), &req(&["version"], b""))), "2\n");
+    assert_eq!(out(&f.s.handle(&alice(), &req(&["version"], b""))), "3\n");
 }
 
 #[test]

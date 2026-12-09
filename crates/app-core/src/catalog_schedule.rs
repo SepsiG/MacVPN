@@ -9,6 +9,8 @@
 //! - `Launch`, `Unlock` and `Wake` refresh every subscription once, whatever the back-off (the failure count keeps
 //!   counting); `Manual` always runs; `Timer` respects [`next_attempt`]. While the vault is locked nothing runs (the
 //!   service checks that).
+//! - The scheduler thread sleeps until the earliest due refresh ([`scheduler_wait`]), or without a timer when
+//!   nothing is due (no subscription, locked): a wake, an unlock or a new subscription asks it for a round.
 
 use std::time::{Duration, Instant};
 
@@ -20,8 +22,8 @@ pub const BACKOFF_START: Duration = Duration::from_secs(60);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(60 * 60);
 /// The largest jitter, as a fraction of the back-off.
 pub const MAX_JITTER: f64 = 0.1;
-/// The scheduler thread wakes this often to see whether a refresh is due.
-pub const SCHEDULER_WAKE: Duration = Duration::from_secs(30);
+/// The shortest wait between two scheduler rounds (a round that could not record its attempt never spins).
+pub const MIN_SCHEDULER_WAIT: Duration = Duration::from_secs(1);
 
 /// What started a refresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,4 +63,10 @@ pub fn is_due(trigger: RefreshTrigger, next: Option<Instant>, now: Instant) -> b
         RefreshTrigger::Launch | RefreshTrigger::Unlock | RefreshTrigger::Wake | RefreshTrigger::Manual => true,
         RefreshTrigger::Timer => next.is_none_or(|next| now >= next),
     }
+}
+
+/// How long the scheduler sleeps before its next timer round: until `next_due` (at least [`MIN_SCHEDULER_WAIT`]),
+/// or `None` (until a request) when nothing is due.
+pub fn scheduler_wait(next_due: Option<Instant>, now: Instant) -> Option<Duration> {
+    next_due.map(|due| due.saturating_duration_since(now).max(MIN_SCHEDULER_WAIT))
 }
