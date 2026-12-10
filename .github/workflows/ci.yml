@@ -446,3 +446,8 @@ jobs:
             dist/linux/linvpn_*.deb.sha256
           if-no-files-found: error
           retention-days: 7
+  # RustSec check of Cargo.lock (cargo audit; a vulnerability fails it, unmaintained/unsound/yanked only warn). The job
+  # lives in audit.yml, which also runs weekly on its own; called from here it is a job of this run, so ci-green in
+  # release.yml requires it like every other job.
+  audit:
+    uses: ./.github/workflows/audit.yml

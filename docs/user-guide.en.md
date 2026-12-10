@@ -778,7 +778,7 @@ MacVPN looks for new versions on the GitHub Releases page: at launch, then once 
 
 - When a newer version exists, the menu shows **Update available: vX.Y.Z**. Clicking it opens the **Update** window with the release notes and the installed version. **Later** closes it; **Open the Release on GitHub** opens the release page.
 - The **Download and Install** button:
-  1. downloads the DMG, its `.sha256` file and its `.sig` signature, verifies the SHA-256 checksum, and checks that the signature was made by the MacVPN maintainer's offline key for exactly this version and this file. If the signature is missing or not valid, it stops with **The update is not signed by the MacVPN maintainer** and installs nothing;
+  1. downloads the DMG, its `.sha256` file and its `.sig` signature, verifies the SHA-256 checksum, and checks that the signature was made by the MacVPN maintainer's offline key for exactly this version and this file. A short server hiccup (HTTP 429, 502, 503 or 504) or a dropped connection is retried up to twice, after 1 and 3 seconds; the file is then downloaded again from the start. If the signature is missing or not valid, it stops with **The update is not signed by the MacVPN maintainer** and installs nothing;
   2. mounts the DMG, and checks that the app inside is MacVPN (`local.macvpn`), that its version matches the release and that its code signature is valid;
   3. asks about unsaved changes and active connections, just like quitting;
   4. quits, replaces the app where it runs from (usually `/Applications/MacVPN.app`), and restarts it.

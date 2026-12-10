@@ -177,7 +177,8 @@ The interface between the app and an operating system (`crates/platform-api/src/
   `None`, so the 1.4 JSON is unchanged) and `WindowChrome::tray_tint()` (default `None`: template icons).
 - **Added in 2b** (the WinVPN Service; defaults keep macOS): the curl layer moved here from platform-mac
   (`curl::{Curl, http, catalog}`: one argv builder for both OSes, `CurlHttpClient::new_with` / `download_pinned` /
-  `download_from` with a runner and a user agent, `CurlCatalogFetcher::new_with`; macOS' argv is pinned by its golden
+  `download_from` with a runner and a user agent, `CurlCatalogFetcher::new_with`; `get` / `download` retry HTTP
+  429/502/503/504 and curl's connection failures by `RetryPolicy`, 1 s then 3 s, the file restarted each time; macOS' argv is pinned by its golden
   test), `HelperClient::log_source` (a `LogSource`: the Log tab's tail over any source, here the service's
   `log <id> <offset>`), `SetupReport::{engine: Option<EngineReport { service, openvpn, wireguard }>, engine_missing,
   later_kinds}` with `later_reason`, `SystemSetup::{later_note, helper_upgrade_notice, update_package_index}` and the

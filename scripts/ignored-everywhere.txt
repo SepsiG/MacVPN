@@ -75,3 +75,4 @@ the_installed_openvpn_passes_every_trust_check
 trusting_a_ca_adds_it_to_the_computer_root_store
 warnings_are_logged
 write_compat_fixtures
+write_sqlcipher_fixtures

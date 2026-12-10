@@ -39,7 +39,7 @@ libc = "0.2.191"
 # SQLCipher 4 with the CommonCrypto provider (chosen by libsqlite3-sys when no OPENSSL_* variable is set; the
 # release gate in scripts/build-dmg.sh checks it).
 [target.'cfg(target_os = "macos")'.dependencies]
-rusqlite = { version = "=0.40.2", features = ["bundled-sqlcipher"], optional = true }
+rusqlite = { version = "=0.42.0", features = ["bundled-sqlcipher"], optional = true }
 # The managed folder's trust check reads a path's extended ACL (`acl_get_*`; core itself has no `unsafe`).
 exacl = { version = "0.13.0", optional = true }
 
@@ -48,7 +48,7 @@ exacl = { version = "0.13.0", optional = true }
 # resolver 3 never activates them for a macOS target: `cargo tree --target <macOS target> -i openssl-sys` prints
 # nothing, and the release gate in scripts/build-dmg.sh checks that the app links no OpenSSL. Linux: the same, below.
 [target.'cfg(windows)'.dependencies]
-rusqlite = { version = "=0.40.2", features = ["bundled-sqlcipher-vendored-openssl"], optional = true }
+rusqlite = { version = "=0.42.0", features = ["bundled-sqlcipher-vendored-openssl"], optional = true }
 # The Win32 calls of `fsx` on Windows (core itself has no `unsafe`): the current user's SID, the handle-based
 # owner, ACL, identity and link count (plan 2a, Tasks 4 and 8).
 macvpn-winsys = { path = "../winsys" }
@@ -57,7 +57,7 @@ macvpn-winsys = { path = "../winsys" }
 # dependency on the distribution's libssl package; scripts/build-deb.sh checks the binary links no libssl, libcrypto
 # or libsqlite3.
 [target.'cfg(target_os = "linux")'.dependencies]
-rusqlite = { version = "=0.40.2", features = ["bundled-sqlcipher-vendored-openssl"], optional = true }
+rusqlite = { version = "=0.42.0", features = ["bundled-sqlcipher-vendored-openssl"], optional = true }
 
 [features]
 # The vault code (key hierarchy, database). Only the app side (app-core, platform-mac) enables it; the root layer
@@ -85,6 +85,10 @@ required-features = ["vault"]
 
 [[test]]
 name = "vault_misc"
+required-features = ["vault"]
+
+[[test]]
+name = "vault_sqlcipher_compat"
 required-features = ["vault"]
 
 [[test]]

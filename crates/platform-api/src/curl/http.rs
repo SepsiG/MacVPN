@@ -5,12 +5,15 @@
 //! [`UpdateURLPolicy::is_allowed_redirect`] before it is requested (the URLSession delegate's rule). curl only
 //! gets canonical URLs: release assets as [`UpdateURLPolicy::canonical_download_url`], redirect targets as
 //! [`canonical_redirect_url`]. Only HTTPS,
-//! no cookies, `User-Agent: MacVPN-Updater`, 30 s per request and 600 s per download.
+//! no cookies, `User-Agent: MacVPN-Updater`, 30 s per request and 600 s per download. A transient failure of
+//! [`HttpClient::get`] or [`HttpClient::download`] (HTTP 429/502/503/504, a dropped or timed-out connection) is
+//! tried again after a short pause ([`RetryPolicy`]).
 
 use super::{CommandError, CommandRunner, Curl};
 use macvpn_core::catalog::source::HttpsUrl;
 use macvpn_core::update::{UpdateError, UpdateURLPolicy, sha256_of_file};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
@@ -64,6 +67,70 @@ pub struct CurlHttpClient {
     curl: Curl,
     max_redirects: usize,
     user_agent: String,
+    retry: RetryPolicy,
+}
+
+/// The pauses before the second and the third attempt of a request that failed transiently (so at most three
+/// attempts, about 4 s of waiting in all: a GitHub hiccup of a few seconds is ridden out, a real outage is still
+/// reported quickly).
+pub const TRANSIENT_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
+/// HTTP statuses that say "try again shortly": too many requests, bad gateway, unavailable, gateway timeout.
+const TRANSIENT_STATUSES: [i64; 4] = [429, 502, 503, 504];
+
+/// curl exit codes of a connection that failed or broke off: could not connect (7), HTTP/2 framing (16), partial
+/// file (18), timed out (28), TLS connect (35), empty reply (52), send (55) and receive (56) failure, HTTP/2 stream
+/// (92). A host that does not resolve (6) means offline and is reported at once.
+const TRANSIENT_CURL_EXITS: [i32; 9] = [7, 16, 18, 28, 35, 52, 55, 56, 92];
+
+/// How [`CurlHttpClient`]'s update requests ride out transient failures: each pause in `delays` buys one more
+/// attempt, taken after `sleep`ing that long. Only transient answers are retried (HTTP 429, 502, 503, 504 and curl's
+/// connection failures); a 404, a 403, any other status or error is returned at once.
+///
+/// ```
+/// use macvpn_platform_api::curl::http::RetryPolicy;
+///
+/// let policy = RetryPolicy { sleep: |_| {}, ..RetryPolicy::default() };
+/// let mut answers = vec![Ok(503), Ok(200)].into_iter();
+/// assert_eq!(policy.run(|| answers.next().unwrap_or(Ok(500))).ok(), Some(200));
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    /// The pause before each further attempt.
+    pub delays: &'static [Duration],
+    /// Waits (production: [`std::thread::sleep`]; tests: a recorder).
+    pub sleep: fn(Duration),
+}
+
+impl Default for RetryPolicy {
+    /// [`TRANSIENT_RETRY_DELAYS`] with a real sleep.
+    fn default() -> Self {
+        RetryPolicy { delays: &TRANSIENT_RETRY_DELAYS, sleep: std::thread::sleep }
+    }
+}
+
+impl RetryPolicy {
+    /// Runs `attempt` (one request: its final HTTP status) until its answer is not transient or the pauses are
+    /// used up, and returns the last answer: the last transient status or error when all attempts failed.
+    pub fn run(&self, mut attempt: impl FnMut() -> Result<i64, HttpError>) -> Result<i64, HttpError> {
+        for &pause in self.delays {
+            let answer = attempt();
+            if !is_transient(&answer) {
+                return answer;
+            }
+            (self.sleep)(pause);
+        }
+        attempt()
+    }
+}
+
+/// Whether an answer is worth another attempt in a moment.
+fn is_transient(answer: &Result<i64, HttpError>) -> bool {
+    match answer {
+        Ok(status) => TRANSIENT_STATUSES.contains(status),
+        Err(HttpError::Transport(code, _)) => TRANSIENT_CURL_EXITS.contains(code),
+        Err(_) => false,
+    }
 }
 
 const REQUEST_TIMEOUT: &str = "30";
@@ -82,7 +149,14 @@ impl CurlHttpClient {
 
     /// [`CurlHttpClient::with_curl`] with the product's own user agent (WinVPN: `WinVPN-Updater/<version>`).
     pub fn new_with(runner: Box<dyn CommandRunner>, curl: Curl, user_agent: String) -> Self {
-        CurlHttpClient { runner, curl, max_redirects: 10, user_agent }
+        CurlHttpClient { runner, curl, max_redirects: 10, user_agent, retry: RetryPolicy::default() }
+    }
+
+    /// This client with another [`RetryPolicy`] for [`HttpClient::get`] and [`HttpClient::download`] (tests: one
+    /// that does not really sleep).
+    pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 
     /// The common arguments: HTTPS only, no redirect following by curl, no URL globbing, no config file (`-q`
@@ -337,7 +411,7 @@ impl HttpClient for CurlHttpClient {
         let url = url.as_str();
         self.with_private_directory(|dir| {
             let file = dir.join("response");
-            let status = self.follow(url, &file, Some("application/vnd.github+json"), 30.0)?;
+            let status = self.retry.run(|| self.follow(url, &file, Some("application/vnd.github+json"), 30.0))?;
             let data = std::fs::read(&file).unwrap_or_default();
             Ok(HttpResponse { status, data })
         })
@@ -351,7 +425,8 @@ impl HttpClient for CurlHttpClient {
         let url = url.as_str();
         self.with_private_directory(|dir| {
             let file = dir.join("download");
-            let status = self.follow(url, &file, None, RESOURCE_TIMEOUT)?;
+            // Every attempt starts the file afresh (`request` removes it first).
+            let status = self.retry.run(|| self.follow(url, &file, None, RESOURCE_TIMEOUT))?;
             // The caller owns one plain file (as with URLSession's download task): moved out of the private
             // directory to a unique name.
             let base = (self.curl.temp_base)().map_err(|e| HttpError::Io(std::io::Error::other(e)))?;

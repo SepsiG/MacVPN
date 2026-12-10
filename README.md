@@ -8,7 +8,7 @@
 
 ## English
 
-MacVPN is a menu bar app for macOS that manages OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec and Cisco IPsec connections in one place. **WinVPN** is the same app for Windows 10 and 11, built from this repository and released together with MacVPN. **LinVPN** is the same app for Debian and Ubuntu based Linux desktops, released together with them from 2.1.0. All three are written in Rust with a Tauri user interface. The current version is **2.1.19**; LinVPN arrived in 2.1.0.
+MacVPN is a menu bar app for macOS that manages OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec and Cisco IPsec connections in one place. **WinVPN** is the same app for Windows 10 and 11, built from this repository and released together with MacVPN. **LinVPN** is the same app for Debian and Ubuntu based Linux desktops, released together with them from 2.1.0. All three are written in Rust with a Tauri user interface. The current version is **2.1.20**; LinVPN arrived in 2.1.0.
 
 ### What's new in 2.1
 - **LinVPN**, the first release for Linux (Ubuntu 26.04 or later; amd64 and arm64): every connection type through NetworkManager, system VPNs, the card panel in the top bar, logs, live traffic, dead-tunnel detection and reconnect, the control API and signed self-updates. See [LinVPN](#linvpn) and [Download and install](#download-and-install).
@@ -23,7 +23,7 @@ MacVPN is a menu bar app for macOS that manages OpenVPN, WireGuard, IKEv2 (stron
 - **Fixes:** OpenVPN 2.7 connections on WinVPN no longer time out after connecting (2.1.16); no OpenVPN restart storm without a network (2.1.13); a team catalog file source restored from another operating system asks for the file instead of failing (2.1.17); with several displays the MacVPN menu opens under the icon that was clicked, also on a notched laptop (2.1.19).
 - **MacVPN's root layer is 21** (from 2.1.16; 2.1.17 keeps it): after updating from an older version, System Status shows **Update required (… → 21)**; click **Authorize** once.
 
-Full list: the release notes from [2.1.0](docs/release-notes/2.1.0.md) to [2.1.19](docs/release-notes/2.1.19.md).
+Full list: the release notes from [2.1.0](docs/release-notes/2.1.0.md) to [2.1.20](docs/release-notes/2.1.20.md).
 
 ### What's new in 2.0
 
@@ -128,7 +128,7 @@ Step by step: How-to guides for [MacVPN](docs/how-to.en.md) and [WinVPN](docs/wi
 - LinVPN user guide (Linux): [English](docs/linvpn-user-guide.en.md), [Hungarian](docs/linvpn-user-guide.hu.md)
 - [OpenVPN directive policy](docs/openvpn-directives.md)
 - Control API for other apps on the same Mac or PC: [English](docs/control-api.md), [Hungarian](docs/control-api.hu.md), with an [example client](examples/macvpn-control-client/)
-- Release notes: [2.1.19](docs/release-notes/2.1.19.md), [2.1.18](docs/release-notes/2.1.18.md), [2.1.17](docs/release-notes/2.1.17.md), [2.1.16](docs/release-notes/2.1.16.md), [2.1.15](docs/release-notes/2.1.15.md), [2.1.14](docs/release-notes/2.1.14.md), [2.1.13](docs/release-notes/2.1.13.md), [2.1.12](docs/release-notes/2.1.12.md), [2.1.11](docs/release-notes/2.1.11.md), [2.1.10](docs/release-notes/2.1.10.md), [2.1.9](docs/release-notes/2.1.9.md), [2.1.8](docs/release-notes/2.1.8.md), [2.1.7](docs/release-notes/2.1.7.md), [2.1.6](docs/release-notes/2.1.6.md), [2.1.5](docs/release-notes/2.1.5.md), [2.1.4](docs/release-notes/2.1.4.md), [2.1.3](docs/release-notes/2.1.3.md), [2.1.2](docs/release-notes/2.1.2.md), [2.1.1](docs/release-notes/2.1.1.md), [2.1.0](docs/release-notes/2.1.0.md), [2.0.7](docs/release-notes/2.0.7.md), [2.0.6](docs/release-notes/2.0.6.md), [2.0.5](docs/release-notes/2.0.5.md), [2.0.4](docs/release-notes/2.0.4.md), [2.0.3](docs/release-notes/2.0.3.md), [2.0.2](docs/release-notes/2.0.2.md), [2.0.1](docs/release-notes/2.0.1.md), [2.0.0](docs/release-notes/2.0.0.md); all releases on the [Releases](https://github.com/SepsiG/MacVPN/releases) page
+- Release notes: [2.1.20](docs/release-notes/2.1.20.md), [2.1.19](docs/release-notes/2.1.19.md), [2.1.18](docs/release-notes/2.1.18.md), [2.1.17](docs/release-notes/2.1.17.md), [2.1.16](docs/release-notes/2.1.16.md), [2.1.15](docs/release-notes/2.1.15.md), [2.1.14](docs/release-notes/2.1.14.md), [2.1.13](docs/release-notes/2.1.13.md), [2.1.12](docs/release-notes/2.1.12.md), [2.1.11](docs/release-notes/2.1.11.md), [2.1.10](docs/release-notes/2.1.10.md), [2.1.9](docs/release-notes/2.1.9.md), [2.1.8](docs/release-notes/2.1.8.md), [2.1.7](docs/release-notes/2.1.7.md), [2.1.6](docs/release-notes/2.1.6.md), [2.1.5](docs/release-notes/2.1.5.md), [2.1.4](docs/release-notes/2.1.4.md), [2.1.3](docs/release-notes/2.1.3.md), [2.1.2](docs/release-notes/2.1.2.md), [2.1.1](docs/release-notes/2.1.1.md), [2.1.0](docs/release-notes/2.1.0.md), [2.0.7](docs/release-notes/2.0.7.md), [2.0.6](docs/release-notes/2.0.6.md), [2.0.5](docs/release-notes/2.0.5.md), [2.0.4](docs/release-notes/2.0.4.md), [2.0.3](docs/release-notes/2.0.3.md), [2.0.2](docs/release-notes/2.0.2.md), [2.0.1](docs/release-notes/2.0.1.md), [2.0.0](docs/release-notes/2.0.0.md); all releases on the [Releases](https://github.com/SepsiG/MacVPN/releases) page
 
 ### Companion app
 [RemoteDesktop](https://github.com/LovaszCC/RemoteDesktop) manages RDP, SSH, web admin and MikroTik connections in one window on macOS, Windows and Linux. It pairs with MacVPN, WinVPN and LinVPN through the [control API](docs/control-api.md) and brings up the VPN a remote connection needs. The control API and the paired apps feature were built for it.
@@ -157,6 +157,7 @@ MacVPN is a Cargo workspace with a Tauri 2 user interface (Svelte + TypeScript).
 
 **Tests.**
 - `cargo test --workspace`: unit and compatibility tests; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo fmt --all --check`
+- `cargo audit` (install once: `cargo install cargo-audit --locked --version 0.23.0`): `Cargo.lock` against the RustSec advisory database; a known vulnerability fails it, unmaintained, unsound and yanked crates are only warnings. CI runs it too (job `audit`, `.github/workflows/audit.yml`, also weekly on its own)
 - `scripts/test-root.sh`: black-box tests of the root binary (dry run, no root needed)
 - `cd app/ui && npm ci && npm test && npm run build`: UI tests (language rule, l10n coverage) and the UI build
 - `scripts/check-l10n.sh`: every text (UI and Rust) has a Hungarian translation
@@ -191,7 +192,7 @@ MIT – see [LICENSE](LICENSE). Third-party components (among them SQLCipher, BS
 
 ## Magyar
 
-A MacVPN egy menüsor-alkalmazás macOS-re, amely egy helyen kezeli az OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec és Cisco IPsec kapcsolatokat. A **WinVPN** ugyanez az app Windows 10-re és 11-re, ugyanebből a repóból, a MacVPN-nel együtt kiadva. A **LinVPN** ugyanez az app Debian- és Ubuntu-alapú linuxos asztali rendszerekre, a 2.1.0-tól velük együtt kiadva. Mindhárom Rustban készült, Tauri felülettel. A jelenlegi verzió a **2.1.19**; a LinVPN a 2.1.0-ban érkezett.
+A MacVPN egy menüsor-alkalmazás macOS-re, amely egy helyen kezeli az OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec és Cisco IPsec kapcsolatokat. A **WinVPN** ugyanez az app Windows 10-re és 11-re, ugyanebből a repóból, a MacVPN-nel együtt kiadva. A **LinVPN** ugyanez az app Debian- és Ubuntu-alapú linuxos asztali rendszerekre, a 2.1.0-tól velük együtt kiadva. Mindhárom Rustban készült, Tauri felülettel. A jelenlegi verzió a **2.1.20**; a LinVPN a 2.1.0-ban érkezett.
 
 ### Újdonságok a 2.1-ben
 - **LinVPN**, az első linuxos kiadás (Ubuntu 26.04 vagy újabb; amd64 és arm64): minden kapcsolattípus a NetworkManageren keresztül, rendszer VPN-ek, kártyás panel a felső sávban, napló, élő forgalom, a halott alagút felismerése és újracsatlakoztatása, vezérlő API és aláírt önfrissítés. Lásd [LinVPN](#linvpn-1) és [Letöltés és telepítés](#letöltés-és-telepítés).
@@ -206,7 +207,7 @@ A MacVPN egy menüsor-alkalmazás macOS-re, amely egy helyen kezeli az OpenVPN, 
 - **Javítások:** a WinVPN OpenVPN 2.7-es kapcsolatai csatlakozás után már nem futnak időtúllépésbe (2.1.16); hálózat nélkül nincs OpenVPN-újraindítási vihar (2.1.13); a másik operációs rendszerről visszaállított csapatkatalógus-fájlforrás hiba helyett a fájlt kéri (2.1.17); több kijelzőnél a MacVPN menüje a megkattintott ikon alatt nyílik meg, notch-os laptopon is (2.1.19).
 - **A MacVPN root rétege 21** (a 2.1.16-tól; a 2.1.17 megtartja): régebbi verzióról frissítve a Rendszerállapot **Frissítés szükséges (… → 21)** sort mutat; kattints egyszer az **Engedélyezés** gombra.
 
-A teljes lista: a kiadási jegyzetek a [2.1.0](docs/release-notes/2.1.0.md#magyar)-tól a [2.1.19](docs/release-notes/2.1.19.md#magyar)-ig.
+A teljes lista: a kiadási jegyzetek a [2.1.0](docs/release-notes/2.1.0.md#magyar)-tól a [2.1.20](docs/release-notes/2.1.20.md#magyar)-ig.
 
 ### Újdonságok a 2.0-ban
 
@@ -311,7 +312,7 @@ Lépésről lépésre: Hogyan használd – [MacVPN](docs/how-to.hu.md) és [Win
 - A LinVPN felhasználói útmutatója (Linux): [magyar](docs/linvpn-user-guide.hu.md), [angol](docs/linvpn-user-guide.en.md)
 - [OpenVPN direktíva-szabályok](docs/openvpn-directives.md) (angolul, magyar összefoglalóval)
 - Vezérlő API más appoknak ugyanazon a Macen vagy számítógépen: [magyar](docs/control-api.hu.md), [angol](docs/control-api.md), [példaklienssel](examples/macvpn-control-client/) (angolul)
-- Kiadási jegyzetek: [2.1.19](docs/release-notes/2.1.19.md#magyar), [2.1.18](docs/release-notes/2.1.18.md#magyar), [2.1.17](docs/release-notes/2.1.17.md#magyar), [2.1.16](docs/release-notes/2.1.16.md#magyar), [2.1.15](docs/release-notes/2.1.15.md#magyar), [2.1.14](docs/release-notes/2.1.14.md#magyar), [2.1.13](docs/release-notes/2.1.13.md#magyar), [2.1.12](docs/release-notes/2.1.12.md#magyar), [2.1.11](docs/release-notes/2.1.11.md#magyar), [2.1.10](docs/release-notes/2.1.10.md#magyar), [2.1.9](docs/release-notes/2.1.9.md#magyar), [2.1.8](docs/release-notes/2.1.8.md#magyar), [2.1.7](docs/release-notes/2.1.7.md#magyar), [2.1.6](docs/release-notes/2.1.6.md#magyar), [2.1.5](docs/release-notes/2.1.5.md#magyar), [2.1.4](docs/release-notes/2.1.4.md#magyar), [2.1.3](docs/release-notes/2.1.3.md#magyar), [2.1.2](docs/release-notes/2.1.2.md#magyar), [2.1.1](docs/release-notes/2.1.1.md#magyar), [2.1.0](docs/release-notes/2.1.0.md#magyar), [2.0.7](docs/release-notes/2.0.7.md#magyar), [2.0.6](docs/release-notes/2.0.6.md#magyar), [2.0.5](docs/release-notes/2.0.5.md#magyar), [2.0.4](docs/release-notes/2.0.4.md#magyar), [2.0.3](docs/release-notes/2.0.3.md#magyar), [2.0.2](docs/release-notes/2.0.2.md#magyar), [2.0.1](docs/release-notes/2.0.1.md#magyar), [2.0.0](docs/release-notes/2.0.0.md#magyar); az összes kiadás a [Releases](https://github.com/SepsiG/MacVPN/releases) oldalon
+- Kiadási jegyzetek: [2.1.20](docs/release-notes/2.1.20.md#magyar), [2.1.19](docs/release-notes/2.1.19.md#magyar), [2.1.18](docs/release-notes/2.1.18.md#magyar), [2.1.17](docs/release-notes/2.1.17.md#magyar), [2.1.16](docs/release-notes/2.1.16.md#magyar), [2.1.15](docs/release-notes/2.1.15.md#magyar), [2.1.14](docs/release-notes/2.1.14.md#magyar), [2.1.13](docs/release-notes/2.1.13.md#magyar), [2.1.12](docs/release-notes/2.1.12.md#magyar), [2.1.11](docs/release-notes/2.1.11.md#magyar), [2.1.10](docs/release-notes/2.1.10.md#magyar), [2.1.9](docs/release-notes/2.1.9.md#magyar), [2.1.8](docs/release-notes/2.1.8.md#magyar), [2.1.7](docs/release-notes/2.1.7.md#magyar), [2.1.6](docs/release-notes/2.1.6.md#magyar), [2.1.5](docs/release-notes/2.1.5.md#magyar), [2.1.4](docs/release-notes/2.1.4.md#magyar), [2.1.3](docs/release-notes/2.1.3.md#magyar), [2.1.2](docs/release-notes/2.1.2.md#magyar), [2.1.1](docs/release-notes/2.1.1.md#magyar), [2.1.0](docs/release-notes/2.1.0.md#magyar), [2.0.7](docs/release-notes/2.0.7.md#magyar), [2.0.6](docs/release-notes/2.0.6.md#magyar), [2.0.5](docs/release-notes/2.0.5.md#magyar), [2.0.4](docs/release-notes/2.0.4.md#magyar), [2.0.3](docs/release-notes/2.0.3.md#magyar), [2.0.2](docs/release-notes/2.0.2.md#magyar), [2.0.1](docs/release-notes/2.0.1.md#magyar), [2.0.0](docs/release-notes/2.0.0.md#magyar); az összes kiadás a [Releases](https://github.com/SepsiG/MacVPN/releases) oldalon
 
 ### Társalkalmazás
 A [RemoteDesktop](https://github.com/LovaszCC/RemoteDesktop) egy ablakban kezeli az RDP-, SSH-, webes admin- és MikroTik-kapcsolatokat macOS-en, Windowson és Linuxon. A [vezérlő API-n](docs/control-api.hu.md) keresztül párosítható a MacVPN-nel, a WinVPN-nel és a LinVPN-nel, és felépíti a távoli kapcsolathoz szükséges VPN-t. A vezérlő API és a párosított appok funkció miatta készült.
@@ -340,6 +341,7 @@ A MacVPN egy Cargo workspace, Tauri 2 felülettel (Svelte + TypeScript). A works
 
 **Tesztek.**
 - `cargo test --workspace`: unit- és kompatibilitási tesztek; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo fmt --all --check`
+- `cargo audit` (egyszer telepítsd: `cargo install cargo-audit --locked --version 0.23.0`): a `Cargo.lock` összevetése a RustSec sérülékenységi adatbázissal; ismert sérülékenységnél hibával áll le, a nem karbantartott, unsound és yanked crate-ek csak figyelmeztetések. A CI is futtatja (`audit` job, `.github/workflows/audit.yml`, hetente önállóan is)
 - `scripts/test-root.sh`: a root bináris fekete dobozos tesztje (dry-run, nem kell root)
 - `cd app/ui && npm ci && npm test && npm run build`: a felület tesztjei (nyelvválasztás, lokalizáció-lefedettség) és buildje
 - `scripts/check-l10n.sh`: minden szövegnek (felület és Rust) van magyar fordítása

@@ -778,7 +778,7 @@ A MacVPN a GitHub Releases oldalon keresi az új verziókat: induláskor, majd 2
 
 - Ha van újabb verzió, a menüben megjelenik a **Frissítés elérhető: vX.Y.Z** sor. Kattintásra megnyílik a **Frissítés** ablak a változások listájával és a telepített verzióval. A **Később** bezárja; a **Kiadás megnyitása a GitHubon** a kiadás oldalát nyitja meg.
 - A **Letöltés és telepítés** gomb:
-  1. letölti a DMG-t, a hozzá tartozó `.sha256` fájlt és a `.sig` aláírást, ellenőrzi az SHA-256 ellenőrzőösszeget, majd azt, hogy az aláírást a MacVPN fejlesztőjének offline kulcsa készítette, pontosan erre a verzióra és erre a fájlra. Ha az aláírás hiányzik vagy érvénytelen, **A frissítést nem a MacVPN fejlesztője írta alá** üzenettel leáll, és semmit nem telepít;
+  1. letölti a DMG-t, a hozzá tartozó `.sha256` fájlt és a `.sig` aláírást, ellenőrzi az SHA-256 ellenőrzőösszeget, majd azt, hogy az aláírást a MacVPN fejlesztőjének offline kulcsa készítette, pontosan erre a verzióra és erre a fájlra. Rövid szerverhibánál (HTTP 429, 502, 503 vagy 504) vagy megszakadt kapcsolatnál legfeljebb kétszer újrapróbálja, 1, majd 3 másodperc múlva; a fájlt ilyenkor elölről tölti le. Ha az aláírás hiányzik vagy érvénytelen, **A frissítést nem a MacVPN fejlesztője írta alá** üzenettel leáll, és semmit nem telepít;
   2. csatolja a DMG-t, és ellenőrzi, hogy a benne lévő app a MacVPN (`local.macvpn`), a verziója egyezik a kiadáséval, és a kódaláírása érvényes;
   3. a kilépéshez hasonlóan rákérdez a nem mentett változásokra és az aktív kapcsolatokra;
   4. kilép, kicseréli az appot ott, ahonnan fut (általában `/Applications/MacVPN.app`), majd újraindítja.

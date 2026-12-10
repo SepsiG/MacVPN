@@ -1,0 +1,43 @@
+name: Audit
+# RustSec check of Cargo.lock: a known vulnerability in a dependency fails the job. Unmaintained, unsound and yanked
+# crates are only warnings (cargo audit's default; no -D warnings).
+# - CI (ci.yml, job `audit`) calls this workflow on every push and pull request, so its job is part of the CI run and
+#   the release's ci-green check (every job of the main push's CI run must succeed) also requires it.
+# - Weekly on its own (schedule, default branch only), so a new advisory against an unchanged Cargo.lock still turns
+#   red without a push; only this small job runs then, not the whole CI matrix.
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+permissions:
+  contents: read
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (Linux x64)
+        run: |
+          RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          [[ "$RUST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "rust-toolchain.toml: channel must be an exact version"; exit 1; }
+          rustup toolchain install "$RUST_VERSION" --profile minimal -c clippy,rustfmt -t x86_64-unknown-linux-gnu
+          [ "$(rustc --version | cut -d' ' -f2)" = "$RUST_VERSION" ] || { echo "rustc is not $RUST_VERSION"; exit 1; }
+          rustc --version
+          cargo --version
+      # Caches only the installed cargo-audit binary (~/.cargo/bin; nothing of the workspace is built here). Saved
+      # only by pushes to main and develop, like the other Rust caches (see ci.yml, job rust).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-x64-cargo-audit
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
+          cache-bin: "true"
+      # Built from crates.io with its own lock file at a pinned version (no third-party action, no prebuilt binary):
+      # the only code this adds to CI is cargo-audit's, from the same registry the workspace already trusts.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      # Fetches the RustSec advisory database (github.com/rustsec/advisory-db) and checks Cargo.lock against it.
+      - name: cargo audit
+        run: cargo audit
