@@ -261,9 +261,13 @@ mod tests {
     fn the_folder_is_created_admin_only_under_a_managed_folder_in_order() {
         let t = TestRoot::new(Protection::Private);
         // The check after the creation opens the folder, which only SYSTEM and Administrators may (the service is
-        // SYSTEM); this standard user, its owner, is refused.
+        // SYSTEM): elevated (CI's runner) it is created and in order; a standard user, its owner, is refused.
         let created = ensure_at(&t.root, &[me()]).map_err(|e| e.kind());
-        assert_eq!(created, Err(io::ErrorKind::PermissionDenied));
+        if macvpn_winsys::sid::this_process_is_elevated() {
+            assert_eq!(created, Ok(State::Created));
+        } else {
+            assert_eq!(created, Err(io::ErrorKind::PermissionDenied));
+        }
         assert_eq!(sddl_dacl(&t.dir()), "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
     }
 

@@ -207,10 +207,24 @@ check "  another folder fails" gate_fails 'ProgramMenuFolder\tWinVPNPLAPDll\t256
 check "  another key path fails" gate_fails 'INSTALLDIR\tWinVPNServiceExe\t256\n' plap-component
 check "  no row fails" gate_fails '' plap-component
 check "  two rows fail" gate_fails 'INSTALLDIR\tWinVPNPLAPDll\t256\nINSTALLDIR\tWinVPNPLAPDll\t256\n' plap-component
+# The pre-logon DLL's File rows (FileName, Component_): exactly one row installs WinVPNPLAP.dll (long name, any case:
+# the file system ignores it), and it is the PreLogon feature's component. CI's ICE30 (2.1.17): the Tauri bundler
+# had also packed the DLL it found next to WinVPN.exe into a component of its own, which installs always.
+check "plap file gate: one row, WinVPNPLAPDll passes" \
+  gate_ok 'apzkuvcg.dll|WinVPNPLAP.dll\tWinVPNPLAPDll\nwinvpn.exe|WinVPN.exe\tPath\nwireguard.dll\tWireGuardDll\n' plap-file
+check "  a long name without a short one passes" gate_ok 'WinVPNPLAP.dll\tWinVPNPLAPDll\n' plap-file
+check "  a second row in Tauri's component fails (ICE30)" \
+  gate_fails 'apzkuvcg.dll|WinVPNPLAP.dll\tWinVPNPLAPDll\napzkuvcg.dll|WinVPNPLAP.dll\tIf38127274f014404abb71630ccda05c5\n' plap-file
+check "  a second row in another case fails" \
+  gate_fails 'WinVPNPLAP.dll\tWinVPNPLAPDll\nwinvpnplap.dll\tOther\n' plap-file
+check "  the only row in another component fails" gate_fails 'apzkuvcg.dll|WinVPNPLAP.dll\tOther\n' plap-file
+check "  no row fails" gate_fails 'winvpn.exe|WinVPN.exe\tPath\n' plap-file
+check "  a name that only ends in it is another file" \
+  gate_fails 'OldWinVPNPLAP.dll\tWinVPNPLAPDll\n' plap-file
 check "an unknown table check fails" gate_fails '' other
 
 # The build runs them all on the MSI.
-for what in upgrade launch lock sequence welcome plap-component; do
+for what in upgrade launch lock sequence welcome plap-component plap-file; do
   check "  the build runs the $what gate" grep -qE "check_msi_rows $what " "$SCRIPT"
 done
 check "  LockPermissions must stay empty" grep -qF "'LockPermissions'" "$SCRIPT"
@@ -272,6 +286,17 @@ first_plap="$(grep -n '^  gate_plap_dll ' "$SCRIPT" | head -1 | cut -d: -f1 || t
 last_plap="$(grep -n '^  gate_plap_dll ' "$SCRIPT" | tail -1 | cut -d: -f1 || true)"
 check "the pre-logon DLL is gated before tauri build" test "${first_plap:-0}" -gt 0 -a "${first_plap:-0}" -lt "$tauri"
 check "  and after it" test "${last_plap:-0}" -gt "$tauri"
+# The Tauri bundler packs every DLL next to the main binary (target/<triple>/release) into a component of its own:
+# the provider is built into a target folder of its own, and nothing is left next to WinVPN.exe before tauri build.
+# shellcheck disable=SC2016 # the script's text, not an expansion
+check "  built into its own target folder" grep -qF 'cargo build --release --locked -p macvpn-plap --lib --target "$TARGET" --target-dir "$PLAP_TARGET_DIR"' "$SCRIPT"
+plap_dir="$(grep -E '^  PLAP_TARGET_DIR=' "$SCRIPT" || true)"
+check "  which is not cargo's default one" test "$plap_dir" = '  PLAP_TARGET_DIR=target/plap'
+# shellcheck disable=SC2016 # the script's text, not an expansion
+check "  the DLL is taken from there" grep -qF 'PLAP_DLL="$PLAP_TARGET_DIR/$TARGET/release/WinVPNPLAP.dll"' "$SCRIPT"
+stray="$(grep -n '^  remove_stray_dlls ' "$SCRIPT" | head -1 | cut -d: -f1 || true)"
+check "  stray DLLs next to the main binary are removed before tauri build" test "${stray:-0}" -gt 0 -a "${stray:-0}" -lt "$tauri"
+check "  no two MSI files install to the same path" grep -qF 'die "two files of the MSI install to' "$SCRIPT"
 check "  its imports are pinned" grep -qE '^PLAP_IMPORTS=\(' "$SCRIPT"
 no_vcruntime() { ! sed -n '/^PLAP_IMPORTS=(/,/^)/p' "$SCRIPT" | grep -qi vcruntime; }
 check "  never vcruntime140.dll (LogonUI's machine may not have it)" no_vcruntime

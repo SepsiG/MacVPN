@@ -172,6 +172,52 @@ fn a_deleted_root_ends_the_watch() {
     assert!(quiet(&rx), "the parent was watched after the deletion");
 }
 
+/// Windows: a deleted folder stays visible (delete-pending) until its last handle closes, and `Path::is_dir` still
+/// finds it in its parent's listing. The root's watch ends with the deletion all the same, and the watch with it.
+#[cfg(windows)]
+#[test]
+fn a_root_that_stays_delete_pending_ends_the_watch() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    let (watch, rx) = watch(&root, &[]);
+    settle(&rx);
+    let pending = delete_pending(&root);
+    assert!(fired(&rx), "the deletion");
+    assert!(ended(&watch, &rx), "the watch ends although the root is still delete-pending");
+    drop(pending);
+}
+
+/// Marks `dir` for deletion with the legacy disposition (not POSIX: the name stays until the last handle closes)
+/// and keeps the handle: the folder is delete-pending until the returned file is dropped.
+#[cfg(windows)]
+#[allow(unsafe_code)] // One SetFileInformationByHandle call (std has no legacy delete disposition); test code only.
+fn delete_pending(dir: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let file = fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .unwrap();
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: `file` is an open handle with DELETE access; `info` is a FILE_DISPOSITION_INFO of the size given.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+    file
+}
+
 #[test]
 fn unrelated_folders_do_not_fire() {
     let dir = TempDir::new();

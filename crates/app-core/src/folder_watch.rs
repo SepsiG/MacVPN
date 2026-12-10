@@ -6,7 +6,7 @@
 //! up later. Inside the root, every folder is watched non-recursively: its own changes and those of its direct
 //! entries. A sub-folder that does not exist is watched through its nearest existing ancestor (at most the root),
 //! and watched itself once it appears; one that is deleted falls back to that ancestor again. If the root itself is
-//! deleted, the watch reports the change once and stops. Only events about a folder, its direct entries, or the path
+//! deleted (or can no longer be watched), the watch reports the change once and stops. Only events about a folder, its direct entries, or the path
 //! towards a missing sub-folder call `on_change`. The watcher's thread sleeps until the system reports an event (no
 //! timer); debouncing is left to the caller (`ManagedService`).
 
@@ -107,6 +107,11 @@ struct State {
 impl State {
     /// Handles the events until [`Message::Stop`] or the root's deletion: one `on_change` and one re-arm per batch
     /// of queued events. The root's deletion is reported once; then the watch ends (never its parent).
+    ///
+    /// The root counts as deleted when it is no directory any more, or when it cannot be watched after the re-arm.
+    /// The second catches Windows: a deleted folder stays delete-pending while any handle on it is open (the
+    /// deleting program's, a scanner's), and `Path::is_dir` still finds it in its parent's listing; its watch has
+    /// ended with the deletion (notify reports the root's removal and unwatches it), and opening it again fails.
     fn run(mut self, inbox: &Receiver<Message>, on_change: &(dyn Fn() + Send + Sync)) {
         while let Ok(first) = inbox.recv() {
             let (wanted, targets) = self.resolve_all();
@@ -119,15 +124,22 @@ impl State {
                 }
             }
             if !self.root.is_dir() {
-                drop(self);
-                on_change();
-                return;
+                return self.end(on_change);
             }
             self.rearm(&wanted, &refresh);
+            if !self.watched.contains(&self.root) {
+                return self.end(on_change);
+            }
             if relevant {
                 on_change();
             }
         }
+    }
+
+    /// Stops the system watch, then reports the root's deletion.
+    fn end(self, on_change: &(dyn Fn() + Send + Sync)) {
+        drop(self);
+        on_change();
     }
 
     /// `(the paths to watch, the folders as the events name them, as [`key`]s)`: [`resolve`] of every folder, once
@@ -138,9 +150,18 @@ impl State {
 
     /// Whether `event` concerns one of the `targets` (the folders as [`resolve`] names them, as [`key`]s): the
     /// folder, a direct entry (not a sub-folder's content changing), or a path inside the root towards it. The watched paths it reports on (their watch may have ended) go
-    /// to `refresh`. An error or a lost-events notice counts as a change.
+    /// to `refresh`. An error or a lost-events notice counts as a change; the watched paths an error names go to
+    /// `refresh` too (notify ends the watch it fails on).
     fn note(&self, event: notify::Result<Event>, targets: &[PathBuf], refresh: &mut BTreeSet<PathBuf>) -> bool {
-        let Ok(event) = event else { return true };
+        let event = match event {
+            Ok(event) => event,
+            Err(error) => {
+                for raw in &error.paths {
+                    self.refresh_named(&key(raw), refresh);
+                }
+                return true;
+            }
+        };
         let root = key(&self.root);
         let mut relevant = event.need_rescan();
         // Windows reports a change inside a sub-folder as a change of the sub-folder's entry: another user's folder
@@ -148,11 +169,16 @@ impl State {
         let modified = matches!(event.kind, EventKind::Modify(_));
         for raw in &event.paths {
             let path = key(raw);
-            refresh.extend(self.watched.iter().filter(|w| key(w) == path).cloned());
+            self.refresh_named(&path, refresh);
             relevant |= targets.iter().any(|t| *t == path || (t.starts_with(&path) && path.starts_with(&root)));
             relevant |= targets.iter().any(|t| path.parent() == Some(t.as_path())) && !(modified && raw.is_dir());
         }
         relevant
+    }
+
+    /// Adds the watched path that `path` (a [`key`]) names, if any, to `refresh`.
+    fn refresh_named(&self, path: &Path, refresh: &mut BTreeSet<PathBuf>) {
+        refresh.extend(self.watched.iter().filter(|w| key(w) == path).cloned());
     }
 
     /// Watches the `wanted` paths (each folder, or its nearest existing ancestor) and nothing else. The paths in

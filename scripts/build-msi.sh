@@ -139,6 +139,10 @@ INSTALLDIR_SDDL='D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;O
 #   plap-component  the WinVPNPLAPDll Component row (Directory_, KeyPath, Attributes): INSTALLDIR, the DLL its key
 #              path, bit 256 (msidbComponentAttributes64bit) set: its COM class and PLAP Providers key are written into
 #              the 64-bit registry view, the one LogonUI reads (on x64 and arm64 alike)
+#   plap-file  the File table (FileName, Component_): exactly one row installs WinVPNPLAP.dll (its long name, any
+#              case), in the WinVPNPLAPDll component, which only the PreLogon feature installs. Without ICE validation
+#              (WINVPN_WIX_NO_ICE) nothing else sees a second component installing the same file (ICE30): the Tauri
+#              bundler packs every DLL next to the main binary into a component of its own, always installed
 check_msi_rows() { # WHAT, ROWS-FILE, [ARGS]
   local what="$1" text want got
   [ -f "$2" ] || die "$2 is missing"
@@ -187,6 +191,12 @@ check_msi_rows() { # WHAT, ROWS-FILE, [ARGS]
           && int($3 / 256) % 2 == 1 { ok = 1 } END { exit (ok && NR == 1) ? 0 : 1 }' <<<"$text" \
         || die "the pre-logon DLL's component is '$(tr '\t\n' ' ;' <<<"$text")', expected INSTALLDIR, key path WinVPNPLAPDll, 64-bit (Attributes with bit 256)"
       echo "  the pre-logon DLL's component: INSTALLDIR, its own key path, 64-bit (Attributes $(cut -f3 <<<"$text"))"
+      ;;
+    plap-file)
+      got="$(awk -F'\t' '{ n = $1; sub(/^[^|]*\|/, "", n) } tolower(n) == "winvpnplap.dll" { print n "\t" $2 }' <<<"$text")"
+      [ "$got" = "$(printf 'WinVPNPLAP.dll\tWinVPNPLAPDll')" ] \
+        || die "the MSI's File rows for WinVPNPLAP.dll are '$(tr '\t\n' ' ;' <<<"$got")', expected one, in the component WinVPNPLAPDll (another component would install the pre-logon provider without the PreLogon feature)"
+      echo "  WinVPNPLAP.dll: one File row, in WinVPNPLAPDll"
       ;;
     *) die "unknown MSI table check: $what" ;;
   esac
@@ -288,6 +298,18 @@ fi
 step "UI (npm ci, npm run build)"
 (cd app/ui && npm ci --no-audit --no-fund && npm run build)
 [ -s app/ui/dist/index.html ] || die "app/ui/dist/index.html is missing"
+
+# The Tauri bundler packs every DLL it finds next to the main binary (target/<triple>/release) into the MSI, each in
+# a component of its own that every install gets. None belongs there: the DLLs the MSI ships come from the service
+# fragment. A stray one (an earlier build put WinVPNPLAP.dll there) is removed; the File-table gates catch the rest.
+remove_stray_dlls() { # DIR
+  local dll
+  for dll in "$1"/*.dll "$1"/*.DLL; do
+    [ -f "$dll" ] || continue
+    rm -f -- "$dll"
+    echo "  removed $dll (the Tauri bundler would pack it into the MSI)"
+  done
+}
 
 # One SQL query on an MSI's tables (tab-separated rows).
 msi_query() { # MSI, SQL
@@ -500,8 +522,12 @@ for arch in "${ARCHES[@]}"; do
   gate_service_exe "$FRAG_DIR/files/WinVPNService.exe" "$arch"
   gate_wireguard_dll "$FRAG_DIR/files/wireguard.dll" "$arch"
   step "the pre-logon provider ($arch)"
-  cargo build --release --locked -p macvpn-plap --lib --target "$TARGET"
-  PLAP_DLL="target/$TARGET/release/WinVPNPLAP.dll"
+  # Its own target folder: cargo copies a cdylib up next to the binaries (target/<triple>/release), where the Tauri
+  # bundler would pack it into a component of its own, installed always (CI's ICE30 in 2.1.17); the MSI must install
+  # it only through the service fragment's WinVPNPLAPDll component, in the PreLogon feature.
+  PLAP_TARGET_DIR=target/plap
+  cargo build --release --locked -p macvpn-plap --lib --target "$TARGET" --target-dir "$PLAP_TARGET_DIR"
+  PLAP_DLL="$PLAP_TARGET_DIR/$TARGET/release/WinVPNPLAP.dll"
   [ -f "$PLAP_DLL" ] || die "$PLAP_DLL is missing"
   cp "$PLAP_DLL" "$FRAG_DIR/files/WinVPNPLAP.dll"
   gate_plap_dll "$FRAG_DIR/files/WinVPNPLAP.dll" "$arch"
@@ -510,6 +536,7 @@ for arch in "${ARCHES[@]}"; do
     "$FRAG_DIR/service.wxs"
   WIX_CONFIG="$(wix_config "$(cygpath -w "$PWD/$FRAG_DIR/service.wxs")")"
   echo "  $FRAG_DIR/service.wxs; --config $WIX_CONFIG"
+  remove_stray_dlls "target/$TARGET/release"
   # The UI is built above; the Tauri CLI must not build it again. The npm script `tauri` sets its paths with the
   # POSIX `VAR=value` syntax, which npm's cmd.exe does not understand: the same variables are set here.
   status=0
@@ -625,6 +652,9 @@ for arch in "${ARCHES[@]}"; do
   msi_query "$MSI" "SELECT \`Component\`.\`Directory_\`, \`Component\`.\`KeyPath\`, \`Component\`.\`Attributes\` FROM \`Component\` WHERE \`Component\`.\`Component\`='WinVPNPLAPDll'" \
     >"$OUT/rows-$arch.txt" || die "the MSI's pre-logon component could not be read"
   check_msi_rows plap-component "$OUT/rows-$arch.txt"
+  msi_query "$MSI" "SELECT \`FileName\`, \`Component_\` FROM \`File\`" >"$OUT/rows-$arch.txt" \
+    || die "the MSI's File table could not be read"
+  check_msi_rows plap-file "$OUT/rows-$arch.txt"
   clsid='{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}'
   plap="$(awk -F'\t' -v c="$clsid" 'index($2, c) { print $1 "\t" $2 "\t" $3 "\t" $4 }' <<<"$REGISTRY" | LC_ALL=C sort)"
   [ "$plap" = "$(printf '2\tSoftware\\Classes\\CLSID\\%s\t\tWinVPN Pre-logon Provider\n2\tSoftware\\Classes\\CLSID\\%s\\InprocServer32\t\t[#WinVPNPLAPDll]\n2\tSoftware\\Classes\\CLSID\\%s\\InprocServer32\tThreadingModel\tApartment\n2\tSoftware\\Microsoft\\Windows\\CurrentVersion\\Authentication\\PLAP Providers\\%s\t\tWinVPN' "$clsid" "$clsid" "$clsid" "$clsid" | LC_ALL=C sort)" ] \
@@ -712,6 +742,9 @@ for arch in "${ARCHES[@]}"; do
   while IFS=$'\t' read -r key name component; do
     [ -f "$DARK/File/$key" ] || die "the MSI's file $key was not unpacked"
     dest="$EXTRACT/$(dir_path "${COMPDIR[$component]}")$(long_name "$name")"
+    # The paths are compared as Windows does (case-insensitively); a second one would hide in the list below.
+    [ -z "$(find "$(dirname "$dest")" -maxdepth 1 -iname "$(basename "$dest")" 2>/dev/null)" ] \
+      || die "two files of the MSI install to ${dest#"$EXTRACT"/} (the second: $key in $component)"
     mkdir -p "$(dirname "$dest")"
     cp "$DARK/File/$key" "$dest"
   done < <(msi_query "$MSI" "SELECT \`File\`, \`FileName\`, \`Component_\` FROM \`File\`")

@@ -46,3 +46,6 @@ libc = "0.2.191"
 # The control server suite over a real named pipe (`Kind::Pipe` in `tests/control_support`). A binding crate, not a
 # platform crate: app-core still depends on no platform.
 macvpn-winsys = { path = "../winsys" }
+# `tests/folder_watch.rs` keeps a deleted root delete-pending (the legacy delete disposition on a handle of its own).
+# The version the workspace already pins (no new crate in Cargo.lock).
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
