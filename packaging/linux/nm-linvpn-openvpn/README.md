@@ -41,7 +41,8 @@ decision 8; research: `docs/superpowers/spikes/2026-10-29-linvpn-redirect-gatewa
      | `linvpn-verb` | `0` … `4` | raises `--verb` (never lowers it) |
 
    - starts OpenVPN with `--syslog linvpn-ovpn-<NetworkManager connection UUID>` instead of `--syslog nm-openvpn`,
-     so LinVPN's log service can tell one connection's OpenVPN lines from another's;
+     so LinVPN's log service can tell one connection's OpenVPN lines from another's (plain `linvpn-ovpn` when the
+     UUID is not 36 characters of `0-9a-f-`);
    - nothing else: the D-Bus service name constant, the hardening (`--user nm-openvpn`, the chroot), the
      management interface and the secrets handling are upstream's. No editor, auth dialog or translation is built.
 
@@ -52,9 +53,15 @@ decision 8; research: `docs/superpowers/spikes/2026-10-29-linvpn-redirect-gatewa
 `network-manager-openvpn_1.12.5.orig.tar.xz`), applies the patch and builds with upstream's own autotools build:
 
 ```bash
-./configure --prefix=/usr --libexecdir=/usr/lib/linvpn --without-gnome --disable-static --disable-nls
+./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libexecdir=/usr/lib/linvpn \
+  --without-gnome --disable-static --disable-nls
 make src/nm-openvpn-service src/nm-openvpn-service-openvpn-helper
 ```
+
+`--sysconfdir=/etc --localstatedir=/var` as in Debian's own build: the service's run directory
+(`/var/run/NetworkManager`) and OpenVPN's chroot (`/var/lib/openvpn/chroot`) derive from them, and the default
+(`/usr/var`) is on the read-only `/usr`, where every connect would fail. `--disable-nls` keeps the service's messages
+in English, which is what LinVPN's log reads. `scripts/test-build-nm-linvpn-openvpn.sh` checks these flags.
 
 Build dependencies on Ubuntu: `build-essential pkg-config gettext libnm-dev libglib2.0-dev`.
 

@@ -174,6 +174,8 @@ Csak azok a kapcsolatok, amelyeket ez a program használhat, a MacVPN sorrendjé
 
 **A csapatkatalógus kapcsolatai** (MacVPN 1.3) ugyanúgy jelennek meg, mint bármely más kapcsolat, a VPN-típusuknak megfelelő `kind` értékkel. Az `id` a katalógusból és az elemből képződik, így a katalógus verziói között és minden Macen ugyanaz marad, és két katalógusnak sosem lehet közös azonosítója. Ha egy kapcsolatot törölnek a katalógusból, vagy a felhasználó leiratkozik a katalógusról, a MacVPN az azonosítóját minden párosított app engedélyezett kapcsolatai közül törli; egy későbbi újrafeliratkozás sosem ad hozzáférést észrevétlenül. A törléskor fennálló kapcsolat a bontásáig a listában marad.
 
+**A felügyelt kapcsolatokra** (2.1.17), amelyeket a rendszergazda a felügyelt mappán át oszt ki ([útmutató, 17.](user-guide.hu.md#17-felügyelt-konfigurációk-rendszergazdáknak)), ugyanezek a szabályok érvényesek: az `id` a konfigurációs fájl nevéből képződik, és abból, hogy közös vagy felhasználói fájlról van-e szó, így a fájl cseréjekor ugyanaz marad; az eltávolított (vagy átnevezett) fájl azonosítója minden párosított app engedélyezett kapcsolatai közül kikerül.
+
 ### 5.5 `up`
 
 ```json

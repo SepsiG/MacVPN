@@ -2,13 +2,26 @@
 
 [English version](winvpn-user-guide.en.md)
 
-A WinVPN a [MacVPN](user-guide.hu.md) windowsos változata: a tálca értesítési területén futó alkalmazás Windows 10-re és 11-re (x64 vagy ARM64), amely egy helyen kezeli az OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec és Cisco IPsec kapcsolatokat, felépíti őket, és a magában a Windowsban beállított VPN-eket is listázza. A kapcsolatok és jelszavaik egy titkosított széfben vannak. A WinVPN és a MacVPN kódja közös, ugyanaz a széf, a biztonsági mentés és a csapatkatalógus formátuma, és ez az útmutató a MacVPN útmutatójának szerkezetét követi.
+A WinVPN a [MacVPN](user-guide.hu.md) windowsos változata: a tálca értesítési területén futó alkalmazás Windows 10-re és 11-re (x64 vagy ARM64), amely egy helyen kezeli az OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec és Cisco IPsec kapcsolatokat, felépíti őket, és a magában a Windowsban beállított VPN-eket is listázza. A kapcsolatok és jelszavaik egy titkosított széfben vannak. A WinVPN, a MacVPN és a [LinVPN](linvpn-user-guide.hu.md) kódja közös, ugyanaz a széf, a biztonsági mentés és a csapatkatalógus formátuma, és ez az útmutató a MacVPN útmutatójának szerkezetét követi.
 
 - **Rövid, feladat szerinti lépések** (telepítés, csatlakozás, mentés, eltávolítás, …): a [WinVPN – Hogyan csináld](winvpn-how-to.hu.md).
 - **Mit hogyan csatlakoztat a WinVPN:** az OpenVPN-t és a WireGuardot a **WinVPN szolgáltatáson** keresztül (lásd [1.3](#13-a-winvpn-szolgáltatás)), az L2TP/IPsec, IKEv2 és SSTP kapcsolatokat a **Windows saját VPN-kliensével** (lásd [1.5](#15-a-wireguard-és-a-windows-vpn-kliens)). A **Cisco IPsec** kapcsolatok megmaradnak, de a Windows nem tudja felépíteni őket (lásd [3.4](#34-l2tpipsec-és-cisco-ipsec)).
 - Ha fejlesztőként azt szeretnéd, hogy egy másik program ezen a számítógépen fel- és lekapcsolhassa a WinVPN kapcsolatait (**Párosított appok** a Kapcsolatok ablakban), olvasd el a [vezérlő API leírását](control-api.hu.md#11-windows-winvpn) és a [példaklienst](../examples/macvpn-control-client/README.md#windows) (angolul).
 
 > **Nyelv:** a WinVPN a Windows megjelenítési nyelvét és az előnyben részesített nyelveidet követi (Gépház → Idő és nyelv → Nyelv és régió). Magyarul és angolul érhető el; ha a preferált nyelvek között egyik sincs, angolul jelenik meg. Ha nem a rendszer nyelvét szeretnéd, válaszd ki a **Beállítások → Nyelv** pontban: **Rendszer szerint** (alapértelmezés), **English** vagy **Magyar**. A váltás azonnal érvényes a popoverre, minden nyitott ablakra, a tálcaikon súgószövegére, és az utána megjelenő értesítésekre és üzenetekre; nem kell újraindítani. A WinVPN újraindítás után is megjegyzi. Ez ennek a Windows-fióknak a beállítása, nem része a biztonsági mentésnek. Ez az útmutató a magyar feliratokat használja, az [angol útmutató](winvpn-user-guide.en.md) az angolokat.
+
+## Újdonságok a 2.1-ben
+
+- **Nyelvválasztás** (2.1.3): a **Beállítások → Nyelv** pontban **Rendszer szerint**, **English** vagy **Magyar** választható, azonnal, újraindítás nélkül. Lásd a fenti, nyelvről szóló megjegyzést.
+- **Kapcsolatonkénti DNS-beállítások** (2.1.15): az OpenVPN-, WireGuard- és SSTP-kapcsolatoknak van egy **DNS** részük **Automatikus (ajánlott)**, **Teljes**, **Célzott** és **Szigorú** móddal, saját DNS-szerverekkel és tartományokkal. Lásd [5.6](#56-dns-kapcsolat-közben).
+- **Felügyelt konfigurációk** (2.1.17): a rendszergazdák a `C:\ProgramData\WinVPN-Managed\` mappán át osztanak ki konfigurációkat; ezek egy csak olvasható **Felügyelt** mappában jelennek meg. Lásd [17.](#17-felügyelt-konfigurációk-rendszergazdáknak)
+- **VPN a Windows-bejelentkezés előtt** (2.1.17, választható, alapból kikapcsolva, előzetes): egy **WinVPN bejelentkezés előtti VPN** csempe a Windows bejelentkezési képernyőjén. Lásd [18.](#18-vpn-a-bejelentkezés-előtt-rendszergazdáknak)
+- **Újra-bejelentkezés, ha a szerver lezárja a munkamenetet** (2.1.14): egy értesítés (**A szerver befejezte a munkamenetet. Kattints az újra-bejelentkezéshez.**) kattintásra újra csatlakozik. Lásd [7.12](#712-az-értesítések-okai).
+- **A kódbekérő és a hitelesítőadat-ablak megkapja a billentyűzetet**, amint letelt az egymásodperces beviteli zár (2.1.5). Lásd [5.2](#52-többfaktoros-hitelesítés-mfa).
+- **A már látott hiba eltűnik** (2.1.13): a sikertelen vagy megszakadt kapcsolat egyszerűen kikapcsoltként látszik, miután megnyitottad és újra bezártad a popovert; az értesítés és a napló megőrzi az okot.
+- **Csapatkatalógusok:** a Macről vagy linuxos gépről visszaállított fájlforrás hiba helyett a fájlt kéri ezen a számítógépen (2.1.17). Lásd [16.1](#161-feliratkozás-egy-katalógusra).
+- **Javítások:** az OpenVPN 2.7-es kapcsolatok már nem futnak időtúllépésbe 30 másodperc után, pedig felépültek (2.1.16, lásd [7.3](#73-időtúllépés)); az OpenVPN hálózat nélkül már nem indul újra másodpercenként százszor (2.1.13); normál fiókból, rendszergazdai jelszóval működik az OpenVPN frissítése és a WinVPN-frissítések telepítése (2.1.1, 2.1.2); kevesebb háttérbeli ébresztés a hosszabb akkumulátoros üzemért (2.1.5, 2.1.11, 2.1.12).
+- **A biztonsági mentések** a WinVPN, a MacVPN és a LinVPN (a linuxos változat, a 2.1.0-tól) között is visszaállíthatók.
 
 ## Újdonságok a 2.0.7-ben
 
@@ -70,7 +83,7 @@ A WinVPN MSI-telepítőként érkezik, processzortípusonként egy:
 - `WinVPN-x.y.z-x64.msi` Intel és AMD processzorhoz (a legtöbb számítógéphez),
 - `WinVPN-x.y.z-arm64.msi` ARM processzorhoz (például Snapdragon; elkészül és ellenőrizzük, de ARM-hardveren még nem teszteltük).
 
-**Rendszergazda** telepíti: kattints duplán az MSI-re, és erősítsd meg a rendszergazdai kérdést. A WinVPN a számítógép minden felhasználója számára a `C:\Program Files\WinVPN` mappába települ: `WinVPN.exe` (az alkalmazás), `WinVPNService.exe` (a WinVPN szolgáltatás, lásd [1.3](#13-a-winvpn-szolgáltatás)), `wireguard.dll` (a WireGuard aláírt meghajtókönyvtára) és `THIRD-PARTY-NOTICES.txt` (a mellékelt összetevők licencei), a Start menüben pedig megjelenik a **WinVPN** bejegyzés. A mappa nem változtatható: a WinVPN szolgáltatás teljes jogokkal fut belőle, ezért csak rendszergazda módosíthatja, és más mappából a szolgáltatás nem indul el. Újabb WinVPN fölé régebbi nem telepíthető (előbb el kell távolítani); ugyanaz a verzió újratelepíthető. A WinVPN ablakai a Microsoft Edge WebView2 Runtime-ot használják, amely a Windows 11-en már megvan; ha hiányzik, a telepítő letölti (ehhez internetkapcsolat kell).
+**Rendszergazda** telepíti: kattints duplán az MSI-re, és erősítsd meg a rendszergazdai kérdést. A WinVPN a számítógép minden felhasználója számára a `C:\Program Files\WinVPN` mappába települ: `WinVPN.exe` (az alkalmazás), `WinVPNService.exe` (a WinVPN szolgáltatás, lásd [1.3](#13-a-winvpn-szolgáltatás)), `wireguard.dll` (a WireGuard aláírt meghajtókönyvtára) és `THIRD-PARTY-NOTICES.txt` (a mellékelt összetevők licencei), a Start menüben pedig megjelenik a **WinVPN** bejegyzés. A választható bejelentkezés előtti VPN a `WinVPNPLAP.dll` fájlt is hozzáteszi; ez csak akkor települ, ha egy rendszergazda kéri (lásd [18.1](#181-bekapcsolás)). A mappa nem változtatható: a WinVPN szolgáltatás teljes jogokkal fut belőle, ezért csak rendszergazda módosíthatja, és más mappából a szolgáltatás nem indul el. Újabb WinVPN fölé régebbi nem telepíthető (előbb el kell távolítani); ugyanaz a verzió újratelepíthető. A WinVPN ablakai a Microsoft Edge WebView2 Runtime-ot használják, amely a Windows 11-en már megvan; ha hiányzik, a telepítő letölti (ehhez internetkapcsolat kell).
 
 Ugyanannak a telepítőnek az ismételt futtatása javítja a telepítést; második példányt sosem telepít. Egy régebbi WinVPN (az 1.5.0-s előzetes is) fölé telepített újabb MSI frissíti azt, és megtartja az adataidat (lásd [8.1](#81-frissítés-az-15-ös-előzetesről)).
 
@@ -86,6 +99,7 @@ Az OpenVPN-nek és a WireGuardnak rendszerjogok kellenek a hálózati adapterekh
 - **A kijelentkezés bontja őket.** Kijelentkezéskor a szolgáltatás lebontja az OpenVPN- és WireGuard-kapcsolataidat. A képernyő zárolása és a felhasználóváltás után megmaradnak.
 - **Ellenőrzi, amit futtat:** az `openvpn.exe`-t csak rendszergazdák által írható mappában lévő telepítésből, **OpenVPN Inc.** aláírással és legalább 2.6.0-s verzióval; a `wireguard.dll`-t csak **WireGuard LLC** aláírással.
 - **Az adatai** a `C:\ProgramData\WinVPN` mappában vannak (csak a rendszergazdák és a rendszer olvashatja): a kapcsolatnaplók (`logs`, a jelszavak és kódok maszkolva, lásd [6.](#6-debug-mód-és-a-napló)), a saját naplója (`service.log`) és a letöltött motorok (`engines`). Ha ezt a mappát a telepítés előtt egy normál felhasználó hozta létre, a szolgáltatás nem bízik meg benne: a **Rendszerállapot** ezt írja: **A(z) … mappa jogosultságai nem biztonságosak. Egy rendszergazdának törölnie kell, majd újra kell indítania a WinVPN szolgáltatást.**
+- **A felügyelt mappák:** induláskor a szolgáltatás létrehozza a `C:\ProgramData\WinVPN-Managed` mappát (a rendszergazda által kiosztott konfigurációknak, lásd [17.](#17-felügyelt-konfigurációk-rendszergazdáknak)) és a `prelogon` almappáját (lásd [18.2](#182-a-mappa)), ha hiányoznak. Az üres mappák semmit nem változtatnak.
 - Ha a szolgáltatás váratlanul leáll, a Windows újraindítja (5 mp, majd 30 mp után). Ha hiányzik vagy egy másik WinVPN-verzióé, a **Rendszerállapot** ezt írja: **A WinVPN szolgáltatás hiányzik, vagy egy másik WinVPN-verzióhoz tartozik. Javítsd a WinVPN-t: Gépház → Alkalmazások → Telepített alkalmazások → WinVPN → Módosítás → Javítás.**; ha nem válaszol: **A WinVPN szolgáltatás nem érhető el.** Ilyenkor az OpenVPN- és WireGuard-kapcsolatok nem építhetők fel; az L2TP/IPsec, az IKEv2, az SSTP és a rendszer VPN-ek igen (ezek nem használják a szolgáltatást). Amíg nincs rendbe téve, a **Rendszerállapot** csempéjén **!** jel van, és az ablak indításkor magától megnyílik.
 
 ### 1.4 OpenVPN Community
@@ -164,6 +178,7 @@ A WinVPN Windows-értesítéseket mutat, például ha kód kell, ha egy csapatka
 - Csak a kapcsolatot nevezik meg, szervert, címet, felhasználónevet vagy hibaüzenetet soha (az értesítés a zárolási képernyőn is látszhat); zárolt széfnél még a kapcsolatot sem (**Egy VPN-kapcsolat megszakadt**, …).
 - Az általad indított bontásról (a WinVPN-ből való kilépés, a kijelentkezés vagy egy párosított app elengedése miatt sem) sosem jön értesítés, és a WinVPN indulásakor már élő kapcsolatról sem.
 - A **Beállítások → Kapcsolatértesítések** (alapból be) kikapcsolja őket; ami tőled kér valamit (kód, hitelesítő adatok), és a csapatkatalógusok értesítései megmaradnak.
+- **A szerver lezárta a munkamenetet** (a 2.1.14-től, OpenVPN): egyes szerverek néhány óra után lezárják a futó kapcsolatot, és új bejelentkezést kérnek. Ilyenkor az értesítés ezt írja: **A szerver befejezte a munkamenetet. Kattints az újra-bejelentkezéshez.**; kattintásra újra csatlakozik, és előjön a bejelentkező vagy kódbekérő ablak. A WinVPN magától nem csatlakozik újra, így nem ugrik fel ablak, amíg nem vagy a gépnél. A szerver saját üzenete csak a kapcsolat naplójában van (`[mgmt] the server says: …`).
 - Értesítés csak a telepített (a Start menüből indított) WinVPN-től jön. Egy régi értesítésre kattintás, ha közben a WinVPN újraindult, vagy 32-nél több újabb érkezett, nem csinál semmit.
 
 ### 2.4 Hiányzó VPN-motorok
@@ -353,6 +368,8 @@ Ha egy fájl nem ismerhető fel vagy nem importálható, a többi fájl attól m
 
 A OneDrive-mappában lévő, csak online elérhető fájlt a WinVPN olvasáskor letölti. A `pkcs12 client.p12` fájlt ugyanígy beemeli, base64-ként egy `<pkcs12>` blokkba. Az `auth-user-pass` mellett megadott felhasználónév/jelszó fájl (például `auth-user-pass auth.cfg`) sosem kerül a configba: ha a mappán belül van, legfeljebb 1 KB, és pontosan két sora van, a WinVPN megkérdezi: **Használod a(z) … fájlban lévő hitelesítő adatokat ehhez a kapcsolathoz?**; **Használat** esetén a kapcsolat **Felhasználónév** és **Jelszó** mezőjébe (a széfbe) teszi. Az `askpass pass.txt` fájlt ugyanígy a **Privát kulcs jelszava** mezőbe teszi.
 
+**Az OpenVPN `management` sorait** (`management`, `management-hold`, `management-query-passwords`, például az OpenVPN GUI bejelentkezés előtti módjához készült profilokban) az import megjegyzéssé alakítja (`# [disabled on import] …`), mert a WinVPN a saját kezelőfelületével futtatja az OpenVPN-t; a profil többi része rendben importálódik. A szerkesztőbe beírva tiltott direktívaként elutasítja őket.
+
 **Az importált config ellenőrzése.** Az importált configot a WinVPN rögtön ugyanazokkal a szabályokkal ellenőrzi, mint a **Mentés**. Ha hibás, attól még importálódik, és a szerkesztője pirossal jelölt hibalistával nyílik meg. Ha kockázatos beállítást tartalmaz, az import üzenete jelzi, a szerkesztő pedig a sárga **Kockázatos beállítások** panelen mutatja. A Windows által nem támogatott beállítást tartalmazó IKEv2- vagy SSTP-config importálódik, és az okkal együtt szürkén látszik (lásd [3.3](#33-ikev2-strongswan), [3.6](#36-sstp)).
 
 **Export.** A kapcsolat fejlécében az export ikon (**Exportálás… (jelszavak sosem kerülnek bele)**) az eredeti formátumban menti ki a configot: `.ovpn`, WireGuard `.conf`, `.swanctl.conf`, `.sstp`, L2TP és Cisco IPsec kapcsolatnál `.mobileconfig`.
@@ -403,7 +420,7 @@ A popover és a **Kapcsolatok** ablak listája ugyanazt a sorrendet használja. 
 
 A WinVPN a MacVPN-nel azonosan kezeli az egyszer használatos kódokat (OTP, TOTP, token PIN) és a böngészős bejelentkezést (SAML / SSO, push jóváhagyás). A kód soha nem tárolódik, és nem kerül a naplóba.
 
-**A kódbekérő ablak.** Ha kód kell, egy kis ablak nyílik meg a kapcsolat nevével, a szerver (vagy a config) kérdésével, egy **Kód** mezővel, **Mégse** és **Tovább** gombbal. A mező elrejti a beírt kódot, hacsak a szerver nem kéri a megjelenítését. Az ablak 2 perc után lejár, ilyenkor a csatlakozás **A hitelesítés nem fejeződött be időben** hibával ér véget. Amíg a WinVPN vár, a kapcsolat sorában **Hitelesítésre vár** áll, és az értesítési terület ikonja kulcs lesz. Az ablak nem veszi el a billentyűzetet attól az apptól, amelyikben éppen dolgozol: értesítés is jön („…: hitelesítés szükséges”); a kód beírásához kattints az értesítésre vagy az ablakra. A szervertől jövő szöveg **A VPN-szerver üzenete:** címkét kap. A megjelenés utáni kb. egy másodpercben az ablak nem fogad bevitelt, így egy véletlen leütés nem válaszol rá. Bontáskor az ablak bezárul, és a csatlakozás leáll.
+**A kódbekérő ablak.** Ha kód kell, egy kis ablak nyílik meg a kapcsolat nevével, a szerver (vagy a config) kérdésével, egy **Kód** mezővel, **Mégse** és **Tovább** gombbal. A mező elrejti a beírt kódot, hacsak a szerver nem kéri a megjelenítését. Az ablak 2 perc után lejár, ilyenkor a csatlakozás **A hitelesítés nem fejeződött be időben** hibával ér véget. Amíg a WinVPN vár, a kapcsolat sorában **Hitelesítésre vár** áll, és az értesítési terület ikonja kulcs lesz. A szervertől jövő szöveg **A VPN-szerver üzenete:** címkét kap. A megjelenés utáni kb. egy másodpercben az ablak nem fogad bevitelt, így egy másik appnak szánt véletlen leütés nem válaszol rá; utána (a 2.1.5-től) megkapja a billentyűzetet, a kurzor a **Kód** mezőben áll, így rögtön gépelhetsz. Értesítés is jön („…: hitelesítés szükséges”); ha az ablak nem került előre, kattints rá vagy az értesítésre. Bontáskor az ablak bezárul, és a csatlakozás leáll.
 
 **OpenVPN: automatikus.** Nincs mit beállítani:
 
@@ -429,7 +446,7 @@ Ha egy kapcsolathoz felhasználónév, jelszó, közös kulcs (PSK) vagy privát
 - **Mentés csak a sikeres csatlakozás után.** Rossz jelszó soha nem kerül tárolásra.
 - **Rossz felhasználónév vagy jelszó:** ha a szerver elutasítja a bejelentkezést (OpenVPN `AUTH_FAILED`, SSTP és EAP-s IKEv2: **Hitelesítési hiba (rossz felhasználónév vagy jelszó)** / **Hitelesítési hiba (EAP)**), az ablak **egyszer** újra megnyílik a **Sikertelen bejelentkezés — ellenőrizd a felhasználónevet és a jelszót** sorral, a felhasználónév kitöltve. A második hiba a szokásos hibával és értesítéssel ér véget. Az L2TP/IPsec nem kérdez újra (mint a MacVPN-ben); a hibaüzenete megmondja, hogy a bejelentkezés nem sikerült.
 - **Mégse** (vagy Escape, vagy az ablak bezárása) hiba és értesítés nélkül leállítja a csatlakozást. Ha nyitott ablak mellett bontasz, az ablak bezárul. 2 perc után lejár, ez Mégsének számít.
-- **Mint a kódbekérő,** nem veszi el a billentyűzetet a használt apptól: a gépeléshez kattints az ablakra vagy a „…: hitelesítő adatok szükségesek” értesítésre. Megjelenése után kb. egy másodpercig nem fogad bevitelt, és nincs alapértelmezett gombja: az Enter nem csinál semmit, a **Csatlakozás** gombra kell kattintani. Amíg nyitva van, a sor **Hitelesítésre vár** állapotú.
+- **Mint a kódbekérő,** megjelenése után kb. egy másodpercig nem fogad bevitelt, utána megkapja a billentyűzetet, a kurzor az első üres mezőben áll (a 2.1.5-től); ha nem került előre, kattints rá vagy a „…: hitelesítő adatok szükségesek” értesítésre. Nincs alapértelmezett gombja: az Enter nem csinál semmit, a **Csatlakozás** gombra kell kattintani. Amíg nyitva van, a sor **Hitelesítésre vár** állapotú.
 - **PKCS#12:** egy `<pkcs12>` fájl **Privát kulcs jelszava** értékét a WinVPN csak akkor kéri be, ha a fájl üres jelszóval nem nyílik meg (az OpenVPN először üres jelszót próbál). Azt a fájlt is bekéri, amelyet a WinVPN nem tud beolvasni.
 - A beírt adat erre a csatlakozásra jut el a VPN-motorhoz. A WinVPN használat után törli a saját másolatait; a rendszer útközben készült másolatait (a webes nézet és az app belső üzenetküldése) a WinVPN nem tudja törölni. A beírt adat soha nem kerül a naplóba, és parancssorba sem. Egy vezérlő API kliens csak a `waiting_for_credentials` állapotot látja, és a `credentials_cancelled` hibát, ha megszakítod.
 
@@ -568,6 +585,7 @@ A titkosított csatorna nem jött létre. Jellemző sor: `TLS Error: TLS key neg
 Üzenet: **Időtúllépés: 30 mp alatt nem épült fel a kapcsolat** (OpenVPN, WireGuard), **Időtúllépés** (L2TP/IPsec, IKEv2, SSTP: a WinVPN legfeljebb 150 másodpercig vár, utána bont). A kapcsolat nem jött létre időben, ezért a WinVPN leállította.
 
 - Ellenőrizd az internetkapcsolatot, és hogy a szerver elérhető-e.
+- **OpenVPN 2.7, és a szerver szerint a kapcsolat él:** a WinVPN 2.1.15 és a régebbiek az OpenVPN „Initialization Sequence Completed” sorára vártak, amelyet az OpenVPN 2.7 elnémít, ha egy csatlakozás sok egyforma fajtájú sort ír ki (például sok küldött DNS-szervert és útvonalat). A 2.1.16-tól a WinVPN szolgáltatás az OpenVPN kezelőfelületéről tudja meg, hogy a kapcsolat felépült: frissítsd a WinVPN-t (lásd [8.](#8-frissítés)).
 - Nézd meg a napló utolsó sorait. Gyakran ott a valódi ok (például TLS-hiba vagy elérhetetlen szerver).
 
 ### 7.4 Nincs WireGuard handshake
@@ -690,6 +708,7 @@ Egy megszakadásról vagy sikertelen csatlakozásról szóló értesítés (lás
 | **A szerver nem válaszol.** | `Inactivity timeout (--ping-restart)`, `Inactivity timeout (--ping-exit)` (OpenVPN), `peer not responding` | megpróbálja |
 | **A szerver nem érhető el.** | `TLS key negotiation failed`, `Connection refused`, `Connection timed out`, `Windows error 800:`, `809:`, `815:`, `0x8007274C:` | megpróbálja |
 | **A szerver nevét nem sikerült feloldani.** | `Cannot resolve host address`, `Windows error 868:` | megpróbálja |
+| **A szerver befejezte a munkamenetet. Kattints az újra-bejelentkezéshez.** (a 2.1.14-től) | `[mgmt] the server ended the session: a new sign-in is needed` (OpenVPN: a szerver egy futó munkamenetet `AUTH_FAILED`-del zárt le, például egy néhány óra után lejáró bejelentkezést; az előtte álló `[mgmt] the server says: …` sor a szerver saját üzenete) | nem próbálja: kattints az értesítésre, és újra csatlakozik; előjön a bejelentkező vagy kódbekérő ablak |
 | **A szerver elutasította a bejelentkezést.** | `AUTH_FAILED`, `Windows error 691:`, `Windows error 13801:` | nem próbálja |
 | **Egy tanúsítványt nem fogadott el a kapcsolat.** | `VERIFY ERROR`, `certificate verify failed`, `Windows error 13806:`, `Windows error 0x800B0109:`, `0x80092013:`, `0x800B010F:` | nem próbálja |
 | **Megszakadt a hálózati kapcsolat.** | `Network is unreachable`, `No route to host` | megpróbálja |
@@ -703,7 +722,7 @@ Minden más esetben **Kattints a naplóért.** áll ott (sikertelen csatlakozás
 A WinVPN a GitHub Releases oldalon keresi az új verziókat: induláskor, majd 24 óránként egyszer. Ez a telepített WinVPN-ben működik (fejlesztői buildben nem).
 
 - Ha van újabb verzió, a popoverben megjelenik a **Frissítés elérhető: vX.Y.Z** sor. Kattintásra megnyílik a **Frissítés** ablak a változások listájával és a telepített verzióval. A **Később** bezárja; a **Kiadás megnyitása a GitHubon** a kiadás oldalát nyitja meg.
-- A **Letöltés és telepítés** gomb:
+- A **Letöltés és telepítés** gomb (előbb még egyszer megkérdezi a GitHubot, így mindig a legújabb felkínálható kiadást telepíti):
   1. letölti a számítógép processzorához tartozó MSI-t (`WinVPN-X.Y.Z-x64.msi` vagy `-arm64.msi`), a hozzá tartozó `.sha256` fájlt és a `.sig` aláírást, ellenőrzi az SHA-256 ellenőrzőösszeget, majd azt, hogy az aláírást a fejlesztő offline kulcsa készítette, pontosan erre a verzióra és erre a telepítőfájlra. Ha az aláírás hiányzik vagy érvénytelen, **A frissítést nem a WinVPN fejlesztője írta alá** üzenettel leáll, és semmit nem telepít;
   2. a kilépéshez hasonlóan rákérdez a nem mentett változásokra és az aktív kapcsolatokra (**A WinVPN frissítése bontja az aktív VPN-kapcsolatokat.**: a telepítő újraindítja a WinVPN szolgáltatást);
   3. **rendszergazdai megerősítést** kér (mint az első telepítés; normál felhasználónak rendszergazdai jelszó kell), majd kilép; a Windows Installer frissíti a WinVPN-t és a WinVPN szolgáltatást, a WinVPN pedig magától újraindul.
@@ -931,7 +950,7 @@ A többi titok (PSK, privát kulcs jelszava, egyszer használatos kód beállít
 
 ## 14. Biztonsági mentés és visszaállítás
 
-A kapcsolatonkénti export (lásd [4.](#4-import-és-export)) sosem tartalmaz jelszót. A Windows újratelepítéséhez vagy egy másik számítógépre költözéshez **teljes biztonsági mentés** van: egyetlen titkosított fájl, benne minden. A WinVPN és a MacVPN ugyanazt a mentési formátumot használja, így Macről számítógépre is így költözhetsz.
+A kapcsolatonkénti export (lásd [4.](#4-import-és-export)) sosem tartalmaz jelszót. A Windows újratelepítéséhez vagy egy másik számítógépre költözéshez **teljes biztonsági mentés** van: egyetlen titkosított fájl, benne minden. A WinVPN, a MacVPN és a LinVPN ugyanazt a mentési formátumot használja, így Macről vagy linuxos gépről is így költözhetsz Windowsra.
 
 ### 14.1 Mi van a mentésben
 
@@ -956,7 +975,7 @@ Az aláírókulcsot tartalmazó mentéssel katalógust lehet aláírni a csapato
 ### 14.3 Visszaállítás új számítógépen
 
 1. Telepítsd a WinVPN-t, és indítsd el.
-2. A **Széf beállítása** ablakban kattints a **Visszaállítás biztonsági mentésből…** gombra. (Ehhez új, üres széf kell.) A MacVPN-nel készült mentés is használható.
+2. A **Széf beállítása** ablakban kattints a **Visszaállítás biztonsági mentésből…** gombra. (Ehhez új, üres széf kell.) A MacVPN-nel vagy a LinVPN-nel készült mentés is használható.
 3. **Fájl kiválasztása…**, add meg **A mentés jelszava** mezőt, és kattints a **Mentés megnyitása** gombra.
 4. Válassz új mesterjelszót ehhez a számítógéphez, és mentsd el az új helyreállítási kulcsot, ahogy a [11.1](#111-mesterjelszó-és-helyreállítási-kulcs) leírja.
 5. Minden egy lépésben visszaáll. Utána kövesd a [14.5](#145-visszaállítás-után) lépéseit.
@@ -1184,6 +1203,8 @@ A felügyelt kapcsolatok a csapatkatalógus-feliratkozásokhoz hasonlóan beker�
 
 A **bejelentkezés előtti VPN-nel** a felhasználó már a Windows bejelentkezési képernyőjén csatlakozhat egy VPN-hez, mielőtt belépne a Windowsba. Olyan gépekhez való, amelyeknek a bejelentkezéshez kell a céges hálózat: ha egy tartományi fiók jelszava megváltozott, ha valaki először jelentkezik be egy új gépen, vagy ha a csoportházirendnek és a bejelentkezési szkripteknek el kell érniük a tartományvezérlőket. A konfigurációkat a rendszergazda teszi egy olyan mappába, amelyet csak rendszergazdák olvashatnak; a felhasználók nem adhatnak hozzá és nem módosíthatnak semmit. Csak OpenVPN-konfiguráció használható.
 
+> **Új a 2.1.17-ben, előzetes.** A bejelentkezés előtti VPN-t eddig csak automatikus tesztekben próbáltuk ki, valódi Windows bejelentkezési képernyőn még nem. Kiosztás előtt próbáld ki egy tesztgépen.
+
 ### 18.1 Bekapcsolás
 
 A bejelentkezés előtti VPN az MSI választható része, alapból ki van kapcsolva. Az `ADDLOCAL=ALL` kapcsolja be (rendszergazdaként). Ez első telepítésnél és olyan gépen is működik, ahol a WinVPN már telepítve van (a telepített verzió MSI-jével vagy egy újabbal):
@@ -1234,7 +1255,7 @@ Minden konfiguráció egy csempe, a fájl kiterjesztés nélküli nevével (`Off
 
 ### 18.4 Használat
 
-1. A bejelentkezési képernyőn kattints a **Hálózati bejelentkezés** gombra (jobbra lent; a Windows akkor mutatja, ha bejelentkezés előtti hozzáférés-szolgáltató van telepítve).
+1. A bejelentkezési képernyőn kattints a **Hálózati bejelentkezés** gombra (jobbra lent; angol Windowson **Network sign-in**, a magyar felirat eltérhet, ezt még nem ellenőriztük; a Windows akkor mutatja, ha bejelentkezés előtti hozzáférés-szolgáltató van telepítve).
 2. Válaszd ki a konfiguráció csempéjét, töltsd ki a mezőket, és nyomd meg a nyilat. A csempén **Csatlakozás…** áll.
 3. Ha a szerver csatlakozás közben kódot kér (dinamikus kihívás, MFA), megjelenik egy **Egyszer használatos kód** mező a szerver szövegével. Írd be a kódot, és nyomd meg újra a nyilat. Ha a kódot nem fogadja el, a mező megmarad, és a csempe megmondja, miért.
 4. **Csatlakozva. Most már bejelentkezhetsz a Windowsba.** A Windows visszatér a bejelentkezési csempékhez: jelentkezz be a szokásos módon.

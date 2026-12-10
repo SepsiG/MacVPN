@@ -28,7 +28,7 @@ Amiről ez az útmutató nem ír, az ugyanúgy működik, mint a MacVPN-ben: a s
 
 ### 1.1 Követelmények
 
-- **Ubuntu 26.04 vagy újabb**, amd64 (Intel és AMD processzor) vagy arm64 gépen. Más, ezekre épülő disztribúción is működhet, ha legalább 2.39-es glibc van rajta. A LinVPN-t Ubuntu 26.04-en, GNOME alatt, Waylanddel teszteljük; az arm64-es csomag elkészül és átmegy az ellenőrzéseken, de kézzel nem teszteljük.
+- **Ubuntu 26.04 vagy újabb**, amd64 (Intel és AMD processzor) vagy arm64 gépen. Más, ezekre épülő disztribúción is működhet, ha legalább 2.43-as glibc és 1.54.3-es NetworkManager van rajta. A LinVPN-t Ubuntu 26.04-en, GNOME alatt, Waylanddel teszteljük; az arm64-es csomag elkészül és átmegy az ellenőrzéseken, de kézzel nem teszteljük.
 - **Ikontálca-kiszolgáló** (StatusNotifierItem): az Ubuntu saját AppIndicator-támogatása (alapból be van kapcsolva), más GNOME-os rendszeren az **AppIndicator and KStatusNotifierItem Support** bővítmény, vagy a KDE Plasma, amelybe be van építve. A csomag ezek egyikétől függ. Ilyen kiszolgáló nélkül a LinVPN-nek nincs ikonja.
 - **NetworkManager 1.54.3 vagy újabb** (az Ubuntu 26.04-en 1.54 van), amelyen keresztül a LinVPN csatlakozik, a VPN-bővítményeivel együtt (lásd [1.3](#13-a-networkmanager-és-a-vpn-bővítményei)). A WireGuardhoz nem kell bővítmény.
 - **OpenVPN 2.7 vagy újabb** ahhoz, hogy az OpenVPN-kapcsolatok kövessék a szerver `redirect-gateway` beállítását (lásd [3.1](#31-openvpn)). Az Ubuntu 26.04-en 2.7 van; régebbi OpenVPN-nel a LinVPN is csatlakozik, de osztott alagúttal, hacsak másként nem állítod be.
@@ -52,7 +52,8 @@ A csomag ezeket telepíti:
 - **a `linvpn-logd`** nevű kis rendszerszolgáltatást, amely a saját VPN-kapcsolataid rendszernaplósorait adja át a LinVPN-nek (lásd [6.](#6-debug-mód-és-a-napló)). Csak akkor indul, amikor szükség van rá, sosem rootként, és a rendszernaplón kívül semmit nem olvashat;
 - **a `linvpn-xfrmd`** nevű kis rendszerszolgáltatást, amely a saját IKEv2-kapcsolataid bájtszámlálóit adja át a LinVPN-nek, ha a strongSwan 6-osnál régebbi (lásd [5.](#5-csatlakozás)). Csak akkor indul, amikor szükség van rá, sosem rootként, és egyetlen jogosultsága van: a kernel IPsec-állapotának olvasása;
 - a **`90-linvpn-route`** NetworkManager-szkriptet, amely egy L2TP- vagy SSTP-alagút osztály szerinti útvonalát veszi fel, ha nem megy minden forgalom a VPN-en át (lásd [3.4](#34-l2tpipsec-és-cisco-ipsec));
-- a frissítési lépést (`/usr/libexec/linvpn/linvpn-install-update`, lásd [8.](#8-frissítés)) és egy rendszerjogosultságot (polkit-műveletet), amellyel a LinVPN frissítéskor rendszergazdai jelszót kérhet.
+- a frissítési lépést (`/usr/libexec/linvpn/linvpn-install-update`, lásd [8.](#8-frissítés)) és egy rendszerjogosultságot (polkit-műveletet), amellyel a LinVPN frissítéskor rendszergazdai jelszót kérhet;
+- a felügyelt konfigurációk üres mappáját (`/etc/linvpn/managed/`, lásd [11.](#11-felügyelt-konfigurációk-rendszergazdáknak)).
 
 Telepítéskor a csomag egyetlen saját lépést futtat: bekapcsolja a `linvpn-logd` és a `linvpn-xfrmd` socketjét (`systemctl enable --now linvpn-logd.socket linvpn-xfrmd.socket`); eltávolításkor kikapcsolja őket.
 
@@ -106,6 +107,14 @@ A LinVPN ikonja a felső sáv jobb oldalán van. A kapcsolatokat egy kártyás *
 - **Egy kattintásra** (bal vagy jobb gombbal) az ikonon egy rövid menü nyílik: **LinVPN megnyitása** (megnyitja a panelt) és **Kilépés a LinVPN-ből**. Az Ubuntu GNOME-ján a menü egy pillanatnyi szünet után jelenik meg: a felső sáv előbb kivárja, nem dupla kattintás-e.
 - **Dupla kattintásra vagy középső gombbal** kattintva az ikonon a panel azonnal megnyílik; ugyanez újra bezárja.
 - KDE Plasmán egy bal kattintás azonnal megnyitja a panelt, a jobb kattintás a menüt.
+
+**Az ikon az állapotot mutatja**, ugyanazokkal a formákkal, mint a MacVPN-ben (a zárójelben álló szöveg az ikon buboréksúgója):
+
+- **pajzs:** nincs aktív kapcsolat;
+- **félig kitöltött pajzs:** egy kapcsolat még csatlakozik vagy újracsatlakozik (**LinVPN – Csatlakozás…**), vagy egy felépült kapcsolat alól eltűnt a hálózat (**LinVPN – Hálózatra vár…**, lásd [5.4](#54-automatikus-újracsatlakozás));
+- **pajzs pipával:** legalább egy kapcsolat felépült, és egyik sem csatlakozik még (**LinVPN – Csatlakozva**);
+- **pajzs felkiáltójellel:** hiba (sikertelen csatlakozás, egy nem válaszoló, ezért bontott kapcsolat, vagy az állapot nem kérdezhető le). Ha megnyitottad, majd bezártad a panelt, a sikertelen vagy megszakadt kapcsolat egyszerűen bontottként látszik: a hibát láttad (a 2.1.13-tól; az értesítés és a napló megőrzi az okát);
+- **kulcs:** egy kapcsolat kódra vagy hitelesítő adatokra vár (**LinVPN – Hitelesítésre vár**).
 
 A panel annak a képernyőnek a jobb felső sarkában nyílik meg, amelyiken az egérmutató van, közvetlenül a felső sáv alatt. Minden kapcsolat egy kártya a típusa színes buborékával, a nevével, a típusával és az állapotával, valamint egy kapcsolóval; a rendszer VPN-eknek (lásd [3.5](#35-rendszer-vpn-ek-a-saját-networkmanager-vpn-jeid)) is van kártyájuk. A kártyák alatt az **Új kapcsolat / Import…**, a **Kapcsolatok kezelése…** és a **Rendszerállapot** csempe, a **Beállítások** csoport, a **Súgó** (ezt az útmutatót nyitja meg a GitHubon, magyarul, ha a LinVPN nyelve magyar) és a **Kilépés** van. A panel bezárul, ha bárhová kattintasz rajta kívül, vagy másik ablakra váltasz.
 
@@ -370,9 +379,10 @@ A LinVPN a GitHub Releases oldalon keresi az új verziókat: induláskor, majd 2
 
 Ha van újabb verzió, a panelen megjelenik a **Frissítés elérhető: vX.Y.Z** sor; a **Frissítés** ablak **Letöltés és telepítés** gombja:
 
-1. letölti a számítógéped architektúrájához tartozó csomagot (`linvpn_X.Y.Z_amd64.deb` vagy `_arm64.deb`), a `.sha256` fájlját és a `.sig` aláírását a `~/.cache/LinVPN/updates` mappába, és ellenőrzi, hogy a fejlesztő az offline kiadási kulcsával pontosan ezt a verziót és ezt a csomagfájlt írta alá. A fejlesztő által alá nem írt csomag sosem települ;
-2. a kilépéshez hasonlóan rákérdez a nem mentett változásokra és az aktív kapcsolatokra (lásd [5.6](#56-kilépés-kijelentkezés-és-alvás): a **Kilépés, fussanak tovább** választással a kapcsolatok tovább élnek, és a frissített LinVPN újra csatlakozottként mutatja őket);
-3. **rendszergazdai jelszót** kér a rendszer saját ablakában (az üzenet szerint a LinVPN a frissítését szeretné telepíteni). Ha ezt az ablakot bezárod, a frissítés elmarad, és semmi nem települ.
+1. még egyszer lekéri a GitHubtól a legújabb kiadást: ha a legutóbbi keresés óta újabb jelent meg, és az felajánlható (alá van írva, és a **Csak a legalább 24 órája megjelent frissítések felajánlása** beállítással elég régi), helyette azt telepíti, így egyetlen frissítéssel mindig a legújabb verzióra kerülsz;
+2. letölti a számítógéped architektúrájához tartozó csomagot (`linvpn_X.Y.Z_amd64.deb` vagy `_arm64.deb`), a `.sha256` fájlját és a `.sig` aláírását a `~/.cache/LinVPN/updates` mappába, és ellenőrzi, hogy a fejlesztő az offline kiadási kulcsával pontosan ezt a verziót és ezt a csomagfájlt írta alá. A fejlesztő által alá nem írt csomag sosem települ;
+3. a kilépéshez hasonlóan rákérdez a nem mentett változásokra és az aktív kapcsolatokra (lásd [5.6](#56-kilépés-kijelentkezés-és-alvás): a **Kilépés, fussanak tovább** választással a kapcsolatok tovább élnek, és a frissített LinVPN újra csatlakozottként mutatja őket);
+4. **rendszergazdai jelszót** kér a rendszer saját ablakában (az üzenet szerint a LinVPN a frissítését szeretné telepíteni). Ha ezt az ablakot bezárod, a frissítés elmarad, és semmi nem települ.
 
 Ezután a frissítési lépés rootként fut, és a csomag saját másolatán mindent újra ellenőriz (az aláírást, hogy a csomag a `linvpn`, a gépedhez való, az aláírt verziójú és újabb a telepítettnél), mielőtt az apt telepíti. A LinVPN régebbi verziót sosem telepít. A telepítés után a LinVPN magától újraindul, és ezt írja: **A LinVPN frissült erre a verzióra: X.Y.Z.** Ha a frissítés nem sikerül, a telepített verzió marad, a telepítés naplója pedig a `~/.cache/LinVPN/updates` mappában van (`install-<verzió>.log`).
 
@@ -386,7 +396,7 @@ Lépj ki a LinVPN-ből (**Kilépés a LinVPN-ből** a menüben, vagy **Kilépés
 
     sudo apt remove linvpn
 
-Ez eltávolítja az alkalmazást, a LinVPN OpenVPN-szolgáltatását, a `linvpn-logd`-t és a `linvpn-xfrmd`-t (előbb kikapcsolja a socketjüket), a frissítési lépést, a bejegyzést az alkalmazások között, a fájltípusokat és a frissítési jogosultságot. A NetworkManager, az OpenVPN és a VPN-bővítmények megmaradnak; ha már nem kellenek, az apt-tal távolíthatod el őket. A saját NetworkManager VPN-jeidhez (a rendszer VPN-ekhez) a LinVPN nem nyúl, és a NetworkManagerben nem hagyott kapcsolatot.
+Ez eltávolítja az alkalmazást, a LinVPN OpenVPN-szolgáltatását, a `linvpn-logd`-t és a `linvpn-xfrmd`-t (előbb kikapcsolja a socketjüket), a frissítési lépést, a bejegyzést az alkalmazások között, a fájltípusokat és a frissítési jogosultságot. A felügyelt konfigurációk mappáját (`/etc/linvpn/managed/`) csak akkor távolítja el, ha üres: a rendszergazda által oda tett konfigok megmaradnak. A NetworkManager, az OpenVPN és a VPN-bővítmények megmaradnak; ha már nem kellenek, az apt-tal távolíthatod el őket. A saját NetworkManager VPN-jeidhez (a rendszer VPN-ekhez) a LinVPN nem nyúl, és a NetworkManagerben nem hagyott kapcsolatot.
 
 **Az adataid megmaradnak**, az `apt purge` után is: a csomagkezelő sosem nyúl a saját mappádban lévő fájlokhoz és a kulcstartódhoz. Ha ezeket is törölnéd, töröld:
 

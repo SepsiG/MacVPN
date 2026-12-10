@@ -12,17 +12,24 @@ history is [the phase 1 plan](superpowers/plans/2026-10-20-platform-neutral-refa
 [the phase 2c plan](superpowers/plans/2026-10-25-winvpn-2c-native-vpns.md) with its
 [parity audit](superpowers/specs/2026-10-25-winvpn-parity-audit.md). The features added for 2.0
 (appearance, connection notices, missing engines, auto-reconnect, the macOS DNS manager, log caps, engine updates)
-are mapped in [The 2.0 features](#the-20-features). The third product, **LinVPN** (Linux), is being built after
+are mapped in [The 2.0 features](#the-20-features). The third product, **LinVPN** (Linux), was built after
 [the LinVPN spec](superpowers/specs/2026-10-29-linvpn-design.md): its phase L-a (the platform layer, the tray and
-panel, the `.deb` and the signed self-update, [the L0/L-a plan](superpowers/plans/2026-10-29-linvpn-l0-la.md)) is
-described in [LinVPN on Linux](#linvpn-on-linux); it connects no VPN yet (the NetworkManager engines are phase L-b).
+panel, the `.deb` and the signed self-update, [the L0/L-a plan](superpowers/plans/2026-10-29-linvpn-l0-la.md)) and
+phase L-b (the VPNs through NetworkManager, [the L-b plan](superpowers/plans/2026-10-29-linvpn-lb.md)) are described
+in [LinVPN on Linux](#linvpn-on-linux); it was first released in 2.1.0. The 2.1.x releases added the per-connection
+DNS modes (macOS in 2.1.8, [macOS DNS manager](#macos-dns-manager-root-layer); Windows and Linux in 2.1.15,
+[Windows and Linux DNS](#windows-and-linux-dns)), the managed folder of all three apps (2.1.17,
+[Managed configs](#managed-configs-2117)) and WinVPN's VPN before Windows sign-in (2.1.17, the `plap` crate,
+[Pre-logon VPN](#pre-logon-vpn-2026-12-09)).
 
 In one sentence: **one app, one UI and one body of logic; a thin platform layer per operating system, chosen once
-at compile time.** Both products are complete. WinVPN connects OpenVPN and WireGuard through the **WinVPN Service**
+at compile time.** All three products are complete. WinVPN connects OpenVPN and WireGuard through the **WinVPN Service**
 (a LocalSystem service behind `\\.\pipe\WinVPN`, the counterpart of MacVPN's root layer), and L2TP/IPsec, IKEv2 and
 SSTP through the **Windows RAS client**, dialled in the user's own process from a WinVPN-private phonebook (no
 service, no administrator); the user's own Windows VPNs are its system VPNs. The one kind Windows cannot run is Cisco
 IPsec (IKEv1 XAUTH): such connections are kept, greyed with their reason, with **Make an L2TP/IPsec Copy**.
+LinVPN connects every type, Cisco IPsec included, through **NetworkManager** and its VPN plugins, as the user (no
+service of its own, no administrator); the user's own NetworkManager VPNs are its system VPNs.
 
 ## The crates
 
@@ -47,12 +54,17 @@ crates/
                  autostart file, the update rules, placement; every OS) and `lin/` (Linux only): the D-Bus
                  services through `zbus` (Secret Service, notifications, the desktop portal, logind, the
                  single-instance name, the tray over `ksni`), GTK (clipboard, window sizes, SIGTERM), the
-                 control socket, autostart, the `.deb` updater; the VPN parts answer "not yet" until L-b.
+                 control socket, autostart, the `.deb` updater, and `lin/nm/`: the NetworkManager engine
+                 (connections, the secret agent, system VPNs, the plugins and PackageKit, the runtime DNS).
   unixsys/       macvpn-unixsys: the Unix calls macOS and Linux share: the control API's Unix socket (moved from
                  platform-mac) with its transport, and the kernel's randomness. Unix only; empty on Windows.
   helper/        macvpn-helper: the privileged helper, binary `mvpn`: the macOS root layer, and on Windows the
                  WinVPN Service (installed as `WinVPNService.exe`). Shared protocol logic plus one backend per OS.
-                 On Linux no `mvpn`: only LinVPN's root update step, binary `linvpn-install-update`.
+                 On Linux no `mvpn`: LinVPN's root update step (`linvpn-install-update`) and its two
+                 socket-activated readers (`linvpn-logd`, `linvpn-xfrmd`).
+  plap/          macvpn-plap: WinVPN's pre-logon credential provider, `WinVPNPLAP.dll`, which LogonUI loads on
+                 the Windows sign-in screen; a thin client of the WinVPN Service (never reads a config, never
+                 links macvpn-core). Its pure modules build on every OS; the COM side is Windows only.
   app-core/      macvpn-app-core: the app logic without a UI (connection manager, view model, control server,
                  vault flows, catalogs, quit guard, updates).
 app/src-tauri/   macvpn-app: the Tauri 2 app. Its `platform` module picks the platform crate; everything else
@@ -75,7 +87,7 @@ The dependency graph (an arrow means "depends on"):
      ▲  (macOS)     ▲ (Windows)    ▲
      └──────────── macvpn-app ─────┘   (also core and platform-api)
 
- Windows only:   macvpn-core ──▶ macvpn-winsys ◀── platform-win, macvpn-helper
+ Windows only:   macvpn-core ──▶ macvpn-winsys ◀── platform-win, macvpn-helper, macvpn-plap
                  macvpn-control-client ──▶ macvpn-winsys ◀── macvpn-app-core (tests only)
 
  Linux:          platform-linux ──▶ core (vault), platform-api; macvpn-app ──▶ platform-linux
@@ -875,7 +887,9 @@ LinVPN's icon.
   relaunch). A missing marker (a fresh boot clears `/run`; an older package) is no change. `prerm remove` deletes
   the marker.
 - **The `.deb`** is built by `scripts/build-deb.sh` with `dpkg-deb` (not Tauri's bundler: `tauri build
-  --no-bundle`), one architecture per run, on Ubuntu 24.04 in CI (so it runs on Ubuntu 24.04+ and Debian 13). Its
+  --no-bundle`), one architecture per run, in CI and the release in an `ubuntu:26.04` container on the
+  `ubuntu-24.04` and `ubuntu-24.04-arm` runners (LinVPN's NM OpenVPN service needs libnm 1.52.2 or later, and the
+  binaries take the target's glibc; the user guide states Ubuntu 26.04 and NetworkManager 1.54.3). Its
   files: `/usr/bin/linvpn`, `/usr/libexec/linvpn/linvpn-install-update`, `/usr/share/applications/linvpn.desktop`
   (`.ovpn`, `.sstp`, `.macvpncatalog`; not `.conf`, which is `text/plain` on Linux), the MIME XML
   `/usr/share/mime/packages/linvpn.xml` (`application/x-linvpn-sstp`, `application/x-macvpn-catalog`; `.ovpn` is
@@ -886,12 +900,15 @@ LinVPN's icon.
   `/usr/lib/systemd/system/linvpn-xfrmd.{socket,@.service}`, LinVPN's NetworkManager OpenVPN service
   (`/usr/lib/linvpn/nm-openvpn-service{,-openvpn-helper}`, `/usr/lib/NetworkManager/VPN/nm-linvpn-openvpn-service.name`,
   `/usr/share/dbus-1/system.d/nm-linvpn-openvpn-service.conf`) and its GPL source in `/usr/share/linvpn/source/`
-  (see [LinVPN's OpenVPN service](#linvpns-networkmanager-openvpn-service)); the list is pinned in
+  (see [LinVPN's OpenVPN service](#linvpns-networkmanager-openvpn-service)), the NetworkManager dispatcher script
+  `/usr/lib/NetworkManager/dispatcher.d/90-linvpn-route` (see [The class-based PPP route](#the-class-based-ppp-route-90-linvpn-route)),
+  and from 2.1.17 the empty managed folder `/etc/linvpn/managed/` (`root:root 0755`, see
+  [Managed configs](#managed-configs-2117)); the list is pinned in
   `scripts/bundle-baseline/linvpn-deb-files.txt`. `Depends`: what `dpkg-shlibdeps` finds over all six programs,
   plus `network-manager`, `network-manager-openvpn (>= 1.10)` (the `nm-openvpn` user and chroot LinVPN's service
-  uses), `openvpn`, `systemd`, `curl`, `pkexec | policykit-1` and a StatusNotifierItem host
+  uses), `openvpn`, `systemd`, `curl`, `openssl` (an IKEv2 PKCS#12 file's conversion), `pkexec | policykit-1` and a StatusNotifierItem host
   (`gnome-shell-extension-appindicator | plasma-workspace`); `Recommends`: the NetworkManager VPN plugins (OpenVPN,
-  L2TP, strongSwan, SSTP, vpnc). **Exactly two maintainer scripts** (L-b, resolved point 12; L-a had none):
+  L2TP, strongSwan, SSTP, vpnc) and strongSwan's EAP plugins (`libcharon-extauth-plugins`, `libcharon-extra-plugins`). **Exactly two maintainer scripts** (L-b, resolved point 12; L-a had none):
   `postinst` (`configure`: `systemctl daemon-reload` and `systemctl enable --now` of `linvpn-logd.socket` and
   `linvpn-xfrmd.socket` when `/run/systemd/system` exists; the installed version into `/run/linvpn/package-version`)
   and `prerm` (`remove`: `systemctl disable --now` of both sockets; the version record removed), checked byte for
@@ -998,8 +1015,9 @@ linvpn-nm-openvpn.patch` (decision 8, resolved point 6; `packaging/linux/nm-linv
 
 - **Build:** `scripts/build-nm-linvpn-openvpn.sh` downloads the tarball, checks it against
   `scripts/pins/nm-openvpn.sha256`, applies the patch and builds the service and its helper with upstream's
-  autotools (`--libexecdir=/usr/lib/linvpn --without-gnome`); `scripts/test-build-nm-linvpn-openvpn.sh` checks the
-  result. Installed next to the untouched stock plugin under its own service name
+  autotools (`--sysconfdir=/etc --localstatedir=/var --libexecdir=/usr/lib/linvpn --without-gnome`: the run directory
+  `/var/run/NetworkManager` and OpenVPN's chroot derive from `localstatedir`, whose default `/usr/var` is read-only);
+  `scripts/test-build-nm-linvpn-openvpn.sh` checks the flags and the result. Installed next to the untouched stock plugin under its own service name
   `org.freedesktop.NetworkManager.linvpn-openvpn` (`nm-linvpn-openvpn-service.name`, no editor or auth dialog,
   upstream's D-Bus policy for the new name). It still runs OpenVPN as `nm-openvpn` in upstream's chroot.
 - **The patch:** the helper's `--redirect-info` sends `NEVER_DEFAULT = false` for IPv4 (IPv6) exactly when OpenVPN
@@ -1647,6 +1665,54 @@ too, for OpenVPN, WireGuard and SSTP. The mode logic is shared: `macvpn_core::dn
   start (only while the link still has 40). A leftover is harmless: NM drops a runtime priority at the link's next
   activation. D-Bus is read only at connect, at a `dns-check` that changes the layout, and at disconnect.
 
+### Managed configs (2.1.17)
+
+Spec `superpowers/specs/2026-12-09-managed-folder-design.md`, plan `superpowers/plans/2026-12-09-managed-folder.md`;
+the admin guides are section 17 of the MacVPN and WinVPN user guides and section 11 of the LinVPN guide. An
+administrator copies `.ovpn`, `.conf` and `.sstp` files into a folder only administrators can write, and every
+user's app imports them as a read-only catalog. There is no signature and no key: the trust is who can write the
+folder.
+
+- **The root** is `Platform::managed_root()` (platform-api; default `None`: no managed configs):
+  `/Library/Application Support/MacVPN/Managed` (the administrator creates it), `%ProgramData%\WinVPN-Managed`
+  (the WinVPN Service creates it at start with `Protection::AdminsUsersRead`, `helper/src/windows/sys/managed_dir.rs`;
+  an existing one that is not in order is never repaired, and the MSI does not create it, since Windows Installer
+  would follow a planted junction) and `/etc/linvpn/managed` (the `.deb` ships it empty, `root:root 0755`). The
+  per-user sub-folder is named after `SystemInfo::login_name()` (the short name on macOS and Linux, the
+  `sAMAccountName` on Windows); `prelogon` is a reserved name (`core::managed::scope::RESERVED_FOLDERS`).
+- **`core::managed`** (pure, tested on every OS): `scan` reads the root's regular files, then the user's sub-folder
+  (hidden names, other users' folders and deeper folders are ignored; a file is at most 1 MB of UTF-8) and returns
+  `FolderState::{Absent, Untrusted, Unreadable, Present}`; an untrusted folder stops the scan, an untrusted file is
+  skipped. `trust` is the rule over `fsx::admin_only_below`: on Unix every component from `/` is owned by root, no
+  symlink and neither group- nor world-writable (a Linux POSIX ACL shows in the group bits), on macOS also without an
+  ACL entry that allows a write; on Windows admin-only from the root down (`winsys::acl_check::is_admin_only_below`).
+  On Unix the opened descriptor is checked again (`opened_file_is_trusted`). `scope::item_id` is stable per scope
+  and file name, so a connection keeps its pins, order and stored login when its file changes. `files` strips
+  credential-file arguments (`auth-user-pass <file>`, `askpass <file>`). `payload` (behind `vault`) turns the files
+  into a catalog payload with the import's fixes and checks; a file that cannot be imported is reported and its
+  connection kept as stored. `scan` and `files` also build without `vault`, for the WinVPN Service's pre-logon folder.
+- **Storage:** the managed connections are a catalog subscription under the fixed `MANAGED_CATALOG_ID` with the root
+  folder `Managed` (`MANAGED_ROOT_NAME`; the list shows it under its localized label).
+  `CatalogService::{apply_managed, remove_managed, drop_empty_managed}` (app-core `catalog.rs`) apply the folder; the
+  subscription is never fetched, listed or edited like a team catalog (`CatalogServiceError::Managed`). Without a
+  managed connection there is no subscription and no folder. The connection of a removed file goes; one that is up
+  goes when it disconnects.
+- **`app_core::managed::ManagedService`**: one thread asleep on a condvar. `request()` debounces (`DEBOUNCE`: 2 s
+  of quiet, at most `MAX_DELAY` 30 s after the burst's first request), `unlocked()` runs again a sync that found the
+  vault locked, `view()` feeds the card. An absent root removes every managed connection; an untrusted or unreadable
+  one changes none.
+- **`app_core::folder_watch`** (the `notify` crate, default features off: FSEvents, inotify,
+  `ReadDirectoryChangesW`; never a polling backend): every folder inside the root, non-recursively; a missing
+  sub-folder through its nearest existing ancestor; nothing above the root, and no thread at all without a root.
+  When the root is deleted (on Windows also when it stays delete-pending and cannot be watched again), the watch
+  reports once and ends; the app starts a new one at the next wake, unlock, restore or **Sync now**.
+- **The app** (`app/src-tauri/src/managed.rs`): a sync at launch, on the watch's events, on wake, after an unlock and
+  after a backup restore, on a language switch (the problems are texts) and on **Sync now**; never on a timer. Off
+  without a root or a login name, and in the sandbox (smoke runs never read the system's folder). The card is
+  `app/ui/src/lib/manage/ManagedSection.svelte`, in the Team catalogs pane of the Connections window.
+- **The importer** comments out `management*` lines (`importer::is_management_directive`) on every import, managed
+  or not: the apps run OpenVPN with their own management interface.
+
 ### Log caps
 
 - macOS (`crates/helper/src/macos/log.rs`): a connection log is at most `LOG_MAX` 5 MiB plus one generation
@@ -1849,7 +1915,12 @@ upgrades keep its state, Absent included) with
 see [Pre-logon VPN](#pre-logon-vpn-2026-12-09)); its gates check the DLL (machine, exactly the `DllCanUnloadNow` and
 `DllGetClassObject` exports, read from the export table, no test-pipe switch, an exact import list without
 `vcruntime140.dll`) before the build and again unpacked, and the Feature, Condition, FeatureComponents and Registry
-rows and the DLL's component (INSTALLDIR, its key path, 64-bit: Attributes bit 256). Authenticode signing runs only when `WINVPN_SIGN_THUMBPRINT` and
+rows and the DLL's component (INSTALLDIR, its key path, 64-bit: Attributes bit 256). The DLL is built into its own
+target folder (`--target-dir target/plap`): cargo copies a `cdylib` up next to `WinVPN.exe`, where the Tauri bundler
+would pack it into a component of its own that every install gets (ICE30 in 2.1.17's CI); `remove_stray_dlls` also
+deletes any DLL an earlier build left there before `tauri build`, the gate `plap-file` requires exactly one File row
+for `WinVPNPLAP.dll`, in `WinVPNPLAPDll`, and the unpacked contents may not install two files to the same path (both
+hold without ICE too). Authenticode signing runs only when `WINVPN_SIGN_THUMBPRINT` and
 `WINVPN_SIGN_TIMESTAMP_URL` are set (off by default and in CI). Where the Windows Installer service cannot be
 reached (an OpenSSH key logon), `WINVPN_WIX_NO_ICE=1` links the MSI without ICE validation (refused when `CI` is
 set; CI validates). `scripts/win-remote.sh` runs every command with `CI=1` except `msi`, which runs

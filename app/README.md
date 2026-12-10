@@ -3,7 +3,7 @@
 - `src-tauri/`: the Rust shell (`macvpn-app`): tray icon, menu popover, windows and the IPC commands. It reaches
   the operating system only through `macvpn-platform-api`: `src-tauri/src/platform/` (the app's only
   `cfg(target_os)`) creates the platform (`MacPlatform` from `macvpn-platform-mac` on macOS, `WinPlatform` from
-  `macvpn-platform-win` on Windows) and holds the Tauri glue (native window handle, activation policy, the macOS
+  `macvpn-platform-win` on Windows, `LinPlatform` from `macvpn-platform-linux` on Linux) and holds the Tauri glue (native window handle, activation policy, the macOS
   run events, the Windows single instance and its forwarded files) and the smoke driver. On Windows the app is
   WinVPN: no app menu, the popover above the taskbar icon, a tinted tray icon, and System Status' rows for the
   WinVPN Service, OpenVPN Community, WireGuard and the Windows VPN client.
@@ -15,15 +15,17 @@
 
 The rest of the repository: `crates/core` (platform-independent logic and the EN/HU text table), `crates/platform-api`
 (the platform traits and the product identity), `crates/platform-mac` (the macOS platform), `crates/platform-win` (the
-Windows platform), `crates/winsys` (its Win32 bindings, shared with core), `crates/helper` (the root binary `mvpn` on
-macOS, the WinVPN Service `WinVPNService.exe` on Windows), `scripts/` (build, test and signing scripts). How they fit
+Windows platform), `crates/winsys` (its Win32 bindings, shared with core), `crates/platform-linux` (the Linux
+platform, LinVPN), `crates/unixsys` (the Unix calls macOS and Linux share), `crates/helper` (the root binary `mvpn` on
+macOS, the WinVPN Service `WinVPNService.exe` on Windows, LinVPN's root update step and `linvpn-logd` on Linux),
+`crates/plap` (WinVPN's pre-logon credential provider DLL), `scripts/` (build, test and signing scripts). How they fit
 together: [`docs/architecture.md`](../docs/architecture.md). The 0.x Swift app is only in the git history (up to tag
 `v0.4.0`).
 
 ## Build
 
-Toolchain: `rust-toolchain.toml` pins the exact Rust version (1.99.1, with clippy, rustfmt, both macOS targets and
-both Windows targets), which `rustup` uses inside the repository (`rustup toolchain install` installs it). CI and the release workflow use
+Toolchain: `rust-toolchain.toml` pins the exact Rust version (1.99.1, with clippy, rustfmt, both macOS targets,
+both Windows targets and both Linux targets), which `rustup` uses inside the repository (`rustup toolchain install` installs it). CI and the release workflow use
 Node.js 26.8.2; `package.json` requires at least 22.12.
 
 ```sh
@@ -160,10 +162,15 @@ it in both before a release. The header of `scripts/smoke-manage.sh` describes e
 - the 2.0 features: `appearance.js`, `engines.js` (a missing engine greyed with "Not installed: … – System
   Status"), `notices.js` (connection notifications, recorded: the sandbox posts none) and `reconnect.js`
   (auto-reconnect over a scripted network and the sleep / wake hooks);
-- Windows only: `ras.js` (the native VPNs through the stand-in helper and native layer, never a dial).
+- later features: `language.js` (the Language setting in the menu and the Connections window), `traffic.js` (the
+  live traffic line), `credentials-largest.js` (the fullest credential prompt still fits) and, with `SMOKE_SHOTS`,
+  `popover-shots.js` (screenshots of the open menus and the search);
+- Windows only: `ras.js` (the native VPNs through the stand-in helper and native layer, never a dial); Linux only:
+  `nm.js` (the NetworkManager rows over stand-ins).
 
-On Windows `scripts/win-smoke.sh en|hu` runs the same script in the test machine's desktop session; the AppKit-only
-steps (the Dock icon, the screenshots) print "skipped on Windows".
+On Windows `scripts/win-smoke.sh en|hu` runs the same script in the test machine's desktop session, on Linux
+`scripts/lin-smoke.sh en|hu` in the Linux test machine's; the AppKit-only
+steps (the Dock icon, the screenshots) print "skipped on Windows" or "skipped on Linux".
 
 ## Localization check
 
@@ -187,7 +194,7 @@ Every text has an English key and a Hungarian text in `crates/core/l10n/strings.
   events. Each main window has its own file granting only the commands its UI uses: `menu.json` (the menu
   popover), `manage.json` (Connections), `setup.json` (System Status) and `update.json` (Update);
   `prompt.json` (the `prompt-*` windows) grants only `get_view_model`, `get_platform`, `prompt_ready`,
-`answer_prompt`, `fit_window` and listening to events; `credentials.json` (`cred-*`), `pairing.json` (`pair-*`),
+`answer_prompt`, `prompt_focus`, `fit_window` and listening to events; `credentials.json` (`cred-*`), `pairing.json` (`pair-*`),
 `vault.json` (the vault windows), `restore-fresh.json` (a restore from the vault's create window) and
 `backup.json` (backup and restore) grant only their own windows' commands in the same way. The
   commands that change the machine or delete data also check the calling window's label in Rust (`guard.rs`):
@@ -199,26 +206,30 @@ Every text has an English key and a Hungarian text in `crates/core/l10n/strings.
 - Commands (the full list is the `generate_handler!` in `src-tauri/src/main.rs`): the menu's `get_view_model`,
   `get_platform`, `connect` (with the Option-click / Alt-click debug flag), `disconnect`, `pin`, `unpin`,
   `move_pinned`, `open_window`, `set_menu_height`, `quit`, `check_for_updates`, `set_update_option`,
-  `set_launch_at_login`, `set_appearance`, `set_connection_notifications`, `open_login_items_settings`,
+  `set_launch_at_login`, `set_appearance`, `set_language`, `set_connection_notifications`, `open_login_items_settings`,
   `open_user_guide`; the Connections window's `select_connection`, `resolve_unsaved`, `take_tab_request`,
   `editor_open` / `_update` / `_save` / `_forget` / `_choose_ca`, `create_connection`, `import_files`,
   `answer_question`, `export_check`, `export_connection`, `delete_connection`, `set_auto_reconnect`,
   `log_subscribe`, `log_copy`, `log_save`, the native VPNs' `ras_ca_summary`, `ras_trust_ca`, `ras_allow_l2tp_nat`,
   `make_l2tp_copy`, and the `folder_*`, `item_*`, `credential_*`, `control_*`, `catalog_*`, `admin_key_*`,
-  `publish_*` and `publication_*` families; System Status's `setup_check`, `setup_install_homebrew`,
+  `publish_*` and `publication_*` families, and the managed folder card's `managed_view` and
+  `managed_sync_now`; System Status's `setup_check`, `setup_install_homebrew`,
   `setup_install_tools`, `setup_install_root`, `setup_uninstall` (the user-data flag),
   `setup_open_system_uninstall`, `quit_after_uninstall`; the Update window's `update_install`, `update_open_page`,
   `update_dismiss_notice`, `close_window` (System Status / Update only); the prompt windows' `prompt_ready` /
-  `answer_prompt`, `credentials_ready` / `answer_credentials`, `pairing_ready` / `pairing_answer`; the vault's
+  `answer_prompt` / `prompt_focus`, `credentials_ready` / `answer_credentials` / `credentials_focus`, `pairing_ready` / `pairing_answer`; the vault's
   `vault_*` and the backup's `backup_*` / `restore_*`. Each validates its input (UUID-shaped keys that
   must name a listed connection, bounded indexes and sizes, allow-listed window names, kinds, options, filters
   and answers; typed editor fields with the config text and CA PEM at most 1 MB, other fields 64 KB, unknown
   fields refused). Help and the release page only ever open a plain `https://github.com/…` URL.
 - MFA prompts: one window per open prompt (`prompt-<id>`), floating, ordered front without becoming key and
-  without activating the app, so typing meant for another app never reaches it; it becomes key only when
-  clicked (or through its "authentication needed" notification). No default button; nothing but Cancel is
-  accepted in the first second after the window became visible (the UI disables the controls; the backend refuses
-  early answers too, counting from the later of ordering the window on screen and the page's `prompt_ready`).
+  without activating the app, so typing meant for another app never reaches it. No default button; nothing but
+  Cancel is accepted in the first second after the window became visible (the UI disables the controls; the
+  backend refuses early answers too, counting from the later of ordering the window on screen and the page's
+  `prompt_ready`). Once that second is over, the page asks for the focus (`prompt_focus`, only for the calling
+  window's own prompt; from 2.1.5) and puts the caret into the code field, so the user can type without a click;
+  a click on the window or its "authentication needed" notification brings it forward too. The credential
+  prompts (`cred-<id>`, `credentials_focus`) work the same way; the pairing windows never take the focus.
   `answer_prompt` takes the prompt ID (only the calling window's own prompt), the action (`code` / `openUrl` /
   `cancel`) and the code (at most 256 bytes, no control characters). "Open in Browser" opens the broker's own
   copy of the URL, validated again (`https://`, strict ASCII, ASCII host), never a URL from the web view. The
@@ -288,13 +299,16 @@ then "There are active VPN connections" (in the menu; for an update in the Updat
 ## Threads
 
 The main thread only runs the event loop. The platform calls are synchronous, so connect / disconnect run on the
-blocking pool, the status poller (3 s with an active connection, 30 s otherwise, re-checked every second; an
-open popover or a wake – `NSWorkspace` `didWake` on macOS, `PBT_APMRESUMEAUTOMATIC` on Windows – refreshes at once)
-and the launch steps on their own threads. Auto-reconnect has its own thread (`macvpn-reconnect`), fed by the sleep,
+blocking pool, the status poller (`app-core::app::Poller`: 3 s with an active connection; 10 s once every active
+connection is connected and settled, no window is shown and the platform reports a tunnel interface going away at
+once; 5 s with a window open when no watcher reports system VPN changes; 30 s otherwise. It sleeps until the
+current interval is over, at most 5 s at a time, instead of checking every second; a new connect, an open popover or
+a wake – `NSWorkspace` `didWake` on macOS, `PBT_APMRESUMEAUTOMATIC` on Windows – wakes it at once) and the launch
+steps on their own threads. Auto-reconnect has its own thread (`macvpn-reconnect`), fed by the sleep,
 wake and network-change events. One publisher thread
 coalesces the manager's change notifications and emits the latest view model (`view-model`) and tray icon. The
 Connections window's Log tab is polled every 0.5 s on its own thread (`log-lines` events, numbered by
-subscription); a native debug connect's `log stream` has a reader thread and stops after 60 s or once the
+subscription), which ends as soon as no Log tab is shown; a native debug connect's `log stream` has a reader thread and stops after 60 s or once the
 connection settles. `brew install` (30 min limit) and an update's install run on their own threads, so they go on when
 their window closes; the MFA prompt broker blocks the connecting thread until the prompt window answers.
 

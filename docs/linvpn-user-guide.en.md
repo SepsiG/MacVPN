@@ -28,7 +28,7 @@ Everything this guide does not mention works as in MacVPN: the vault, folders an
 
 ### 1.1 Requirements
 
-- **Ubuntu 26.04 or later**, on amd64 (Intel and AMD processors) or arm64. Other distributions based on them may work if they have glibc 2.39 or newer. LinVPN is tested on Ubuntu 26.04 with GNOME on Wayland; the arm64 package is built and checked, but not tested by hand.
+- **Ubuntu 26.04 or later**, on amd64 (Intel and AMD processors) or arm64. Other distributions based on them may work if they have glibc 2.43 and NetworkManager 1.54.3 or newer. LinVPN is tested on Ubuntu 26.04 with GNOME on Wayland; the arm64 package is built and checked, but not tested by hand.
 - **A tray host** (StatusNotifierItem): Ubuntu's own AppIndicator support (on by default), the **AppIndicator and KStatusNotifierItem Support** extension on other GNOME desktops, or KDE Plasma, which has one built in. The package depends on one of them. Without a tray host LinVPN has no icon.
 - **NetworkManager 1.54.3 or later** (Ubuntu 26.04 has 1.54), which LinVPN connects through, with its VPN plugins (see [1.3](#13-networkmanager-and-its-vpn-plugins)). WireGuard needs no plugin.
 - **OpenVPN 2.7 or later** for OpenVPN connections to follow the server's `redirect-gateway` (see [3.1](#31-openvpn)). Ubuntu 26.04 has 2.7; with an older OpenVPN, LinVPN still connects, as a split tunnel unless set otherwise.
@@ -52,7 +52,8 @@ The package installs:
 - **`linvpn-logd`**, a small system service that gives LinVPN the system log lines of your own VPN connections (see [6](#6-debug-mode-and-the-log)). It is started on demand, never as root, and can read nothing but the system journal;
 - **`linvpn-xfrmd`**, a small system service that gives LinVPN the byte counters of your own IKEv2 connections when strongSwan is older than 6 (see [5](#5-connecting)). It is started on demand, never as root, with one permission only: reading the kernel's IPsec state;
 - **`90-linvpn-route`**, a NetworkManager dispatcher script that adds the class-based route of an L2TP or SSTP split tunnel (see [3.4](#34-l2tpipsec-and-cisco-ipsec));
-- the update step (`/usr/libexec/linvpn/linvpn-install-update`, see [8](#8-updates)) and a system permission (a polkit action) that lets LinVPN ask for an administrator's password when it installs an update.
+- the update step (`/usr/libexec/linvpn/linvpn-install-update`, see [8](#8-updates)) and a system permission (a polkit action) that lets LinVPN ask for an administrator's password when it installs an update;
+- the empty folder for managed configs, `/etc/linvpn/managed/` (see [11](#11-managed-configs-for-administrators)).
 
 When it is installed, the package runs one step of its own: it turns on the sockets of `linvpn-logd` and `linvpn-xfrmd` (`systemctl enable --now linvpn-logd.socket linvpn-xfrmd.socket`); when it is removed, it turns them off again.
 
@@ -106,6 +107,14 @@ LinVPN's icon sits at the right of the top bar. LinVPN shows its connections in 
 - **A single click** (left or right) on the icon opens a short menu: **Open LinVPN** (opens the panel) and **Quit LinVPN**. On Ubuntu's GNOME the menu appears after a short pause: the top bar first waits to see whether the click is a double click.
 - **A double click or a middle click** on the icon opens the panel directly; doing it again closes it.
 - On KDE Plasma a single left click opens the panel directly, and a right click opens the menu.
+
+**The icon shows the state**, with the same shapes as in MacVPN (the text in brackets is the icon's tooltip):
+
+- **a shield:** no active connection;
+- **a half-filled shield:** a connection is still connecting or reconnecting (**LinVPN – Connecting…**), or a connection that is up has no network under it (**LinVPN – Waiting for network…**, see [5.4](#54-reconnect-automatically));
+- **a shield with a check mark:** at least one connection is up and none is still connecting (**LinVPN – Connected**);
+- **a shield with an exclamation mark:** an error (a failed connection, a connection that stopped responding and was disconnected, or the status cannot be read). Once you have opened the panel and closed it again, a failed or dropped connection shows as plain off: the error is seen (from 2.1.13; the notification and the log keep the reason);
+- **a key:** a connection is waiting for a code or credentials (**LinVPN – Waiting for authentication**).
 
 The panel opens at the top-right corner of the screen the pointer is on, just below the top bar. Each connection is a card with the coloured bubble of its type, its name, its type and state, and a switch; system VPNs (see [3.5](#35-system-vpns-your-own-networkmanager-vpns)) are cards too. Below the cards are the tiles **New Connection / Import…**, **Manage Connections…** and **System Status**, the **Settings** group, **Help** (it opens this guide on GitHub, in Hungarian when LinVPN's language is Hungarian) and **Quit LinVPN**. The panel closes when you click anywhere outside it or switch to another window.
 
@@ -370,9 +379,10 @@ LinVPN looks for new versions on the GitHub Releases page at launch and once eve
 
 When a newer version exists, the panel shows **Update available: vX.Y.Z**; the **Update** window's **Download and Install** button:
 
-1. downloads the package for your computer's architecture (`linvpn_X.Y.Z_amd64.deb` or `_arm64.deb`), its `.sha256` file and its `.sig` signature into `~/.cache/LinVPN/updates`, and checks that the maintainer signed exactly this version and this package file with the offline release key. A package that is not signed by the maintainer is never installed;
-2. asks about unsaved changes and active connections, as quitting does (see [5.6](#56-quitting-signing-out-and-sleep): with **Quit, Keep Them Running** the connections stay up and the updated LinVPN shows them as connected);
-3. asks for an **administrator's password** in the system's own window (the message says LinVPN wants to install its update). Cancelling the window cancels the update and installs nothing.
+1. asks GitHub once more for the latest release: if a newer one was published since the last check and can be offered (signed and, with **Only Offer Updates Published at Least 24 Hours Ago**, old enough), that one is installed instead, so one update always brings you to the newest version;
+2. downloads the package for your computer's architecture (`linvpn_X.Y.Z_amd64.deb` or `_arm64.deb`), its `.sha256` file and its `.sig` signature into `~/.cache/LinVPN/updates`, and checks that the maintainer signed exactly this version and this package file with the offline release key. A package that is not signed by the maintainer is never installed;
+3. asks about unsaved changes and active connections, as quitting does (see [5.6](#56-quitting-signing-out-and-sleep): with **Quit, Keep Them Running** the connections stay up and the updated LinVPN shows them as connected);
+4. asks for an **administrator's password** in the system's own window (the message says LinVPN wants to install its update). Cancelling the window cancels the update and installs nothing.
 
 The update step then runs as root and checks everything again on its own copy of the package (the signature, that the package is `linvpn`, your architecture, the signed version, and newer than the installed one) before apt installs it. LinVPN never installs an older version. After the installation LinVPN starts again by itself and says **LinVPN was updated to X.Y.Z.** If the update fails, the installed version stays and the installation log is in `~/.cache/LinVPN/updates` (`install-<version>.log`).
 
@@ -386,7 +396,7 @@ Quit LinVPN (**Quit LinVPN** in the menu or the panel, then **Disconnect and Qui
 
     sudo apt remove linvpn
 
-This removes the app, LinVPN's OpenVPN service, `linvpn-logd` and `linvpn-xfrmd` (their sockets are turned off first), the update step, the app grid entry, the file types and the update permission. NetworkManager, OpenVPN and the VPN plugins stay; remove them with apt if you no longer need them. Your own NetworkManager VPNs (system VPNs) are not touched, and LinVPN left no connection in NetworkManager.
+This removes the app, LinVPN's OpenVPN service, `linvpn-logd` and `linvpn-xfrmd` (their sockets are turned off first), the update step, the app grid entry, the file types and the update permission. The managed configs folder `/etc/linvpn/managed/` is removed only when it is empty: configs an administrator put there stay. NetworkManager, OpenVPN and the VPN plugins stay; remove them with apt if you no longer need them. Your own NetworkManager VPNs (system VPNs) are not touched, and LinVPN left no connection in NetworkManager.
 
 **Your data stays**, also with `apt purge`: the package manager never touches the files in your home folder or your keyring. To remove them too, delete:
 

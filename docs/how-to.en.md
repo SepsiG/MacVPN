@@ -2,7 +2,7 @@
 
 [Magyar változat](how-to.hu.md)
 
-Short step-by-step instructions for MacVPN 2.0. The [user guide](user-guide.en.md) has the details; the links below point to its chapters. (WinVPN on Windows: [WinVPN How-to](winvpn-how-to.en.md).)
+Short step-by-step instructions for MacVPN 2.1. The [user guide](user-guide.en.md) has the details; the links below point to its chapters. (WinVPN on Windows: [WinVPN How-to](winvpn-how-to.en.md).)
 
 ## Contents
 
@@ -30,6 +30,8 @@ Short step-by-step instructions for MacVPN 2.0. The [user guide](user-guide.en.m
 22. [Choose the appearance and the connection notifications](#22-choose-the-appearance-and-the-connection-notifications)
 23. [Reconnect automatically after sleep](#23-reconnect-automatically-after-sleep)
 24. [Connect to a UniFi, pfSense or OPNsense VPN](#24-connect-to-a-unifi-pfsense-or-opnsense-vpn)
+25. [Choose how a connection uses DNS](#25-choose-how-a-connection-uses-dns)
+26. [Deliver configs to every Mac (managed configs, for administrators)](#26-deliver-configs-to-every-mac-managed-configs-for-administrators)
 
 ---
 
@@ -52,7 +54,7 @@ The **System Status** window opens by itself when something is missing (later: m
 
 1. **Homebrew:** if it is red, click **Install…**. Terminal opens with the official installer; follow it, then click **Check Again**.
 2. **VPN tools:** click **Install**. The `brew install` output appears in the window. You can close the window meanwhile; it keeps going. Later, when Homebrew has a newer version of a VPN tool, the row says **Update available: …** and **Update** upgrades just those packages. MacVPN runs `brew update` about once a day by itself, so the offer stays current.
-3. **Permissions (root scripts + sudoers):** click **Authorize** and enter your admin password once (MacVPN 2.0 installs root layer 9). This installs the `mvpn` root binary and the sudoers rule, so connecting needs no password later.
+3. **Permissions (root scripts + sudoers):** click **Authorize** and enter your admin password once (MacVPN 2.1.17 installs root layer 21). This installs the `mvpn` root binary and the sudoers rule, so connecting needs no password later.
 4. When all three rows are green, you are done.
 
 Details: [user guide, 2](user-guide.en.md#2-first-launch-and-the-system-status-window).
@@ -85,11 +87,11 @@ Details: [user guide, 3](user-guide.en.md#3-adding-connections-by-type) and [4](
 2. Click the switch on the connection's card. While it connects, the switch and the badge on the type bubble are amber and the card says **Connecting…**; when it is up, they turn green and the card shows the IP address and the elapsed time.
 3. Click the switch again to disconnect.
 
-You can also use **Connect** / **Disconnect** in the Connections window. Several connections can be active at once. A red badge means an error; the short reason is on the card, and a notification tells you too ([section 22](#22-choose-the-appearance-and-the-connection-notifications)). **Held by …** on a card means a paired app keeps that VPN up ([user guide, 5.4](user-guide.en.md#54-paired-apps-control-api)).
+You can also use **Connect** / **Disconnect** in the Connections window. Several connections can be active at once. A red badge means an error; the short reason is on the card, and a notification tells you too ([section 22](#22-choose-the-appearance-and-the-connection-notifications)). Once you have opened the menu and closed it again, the error counts as seen and the connection shows as plain off; the notification and the connection's log keep the reason. **Held by …** on a card means a paired app keeps that VPN up ([user guide, 5.4](user-guide.en.md#54-paired-apps-control-api)).
 
 When you quit with active connections, MacVPN asks: **Disconnect and Quit**, **Quit, Keep Them Running** or **Cancel**.
 
-**If a password is not saved,** MacVPN asks for it in a **Credentials needed** window before connecting (only the missing fields). Click the window (it does not take the keyboard from your current app), type, and click **Connect**; Return does nothing. With **Save in vault** ticked, the values go into MacVPN's encrypted vault once the connection is up. If the server rejects them, the window asks once more. **Cancel** stops the connect without an error.
+**If a password is not saved,** MacVPN asks for it in a **Credentials needed** window before connecting (only the missing fields). About a second after it appears, the window takes the keyboard with the cursor in the first empty field (in that first second your keystrokes still go to the app you were using): type, and click **Connect**; Return does nothing. With **Save in vault** ticked, the values go into MacVPN's encrypted vault once the connection is up. If the server rejects them, the window asks once more. **Cancel** stops the connect without an error.
 
 **Connect without storing the password:** untick **Save in vault** in the **Credentials needed** window before clicking **Connect**. The values are used for this connect only, and MacVPN asks again next time. To make it ask again for a password you saved earlier, open the connection in the Connections window and use **Remove saved password** (or **Forget saved secrets**).
 
@@ -97,9 +99,10 @@ Details: [user guide, 5.3](user-guide.en.md#53-credentials-asked-when-connecting
 
 ## 5. Answer a code or sign-in prompt (MFA)
 
-- **Code from the server** (OpenVPN challenge, or a static challenge in the config): a small window opens with a **Code** field. It does not take the keyboard away from your current app: click the window (or the "…: authentication needed" notification), type the code and click **Continue**. You have 2 minutes.
+- **Code from the server** (OpenVPN challenge, or a static challenge in the config): a small window opens with a **Code** field. About a second after it appears, it takes the keyboard with the cursor in the **Code** field (in that first second your keystrokes still go to the app you were using): type the code and press Return or click **Continue**. You have 2 minutes. If the window is behind another one, click it or the "…: authentication needed" notification.
 - **Sign-in in the browser** (SAML, SSO, push): the window shows the address. If you started this connection and trust the address, click **Open in Browser**, then sign in or approve the push on your phone. You have up to 5 minutes.
 - **Code appended to the password** (some RADIUS / LDAP servers): open the connection in the Connections window, tick **Ask for a one-time code at connect and append it to the password**, choose the **Separator** (**None**, `,` or `:`) and save. MacVPN then asks for the code at every connect. This also works for L2TP / Cisco IPsec system VPNs.
+- **The server ended the session** (OpenVPN; some servers end a connection after a few hours and want a new sign-in): the notification says **The server ended the session. Click to sign in again.** Click it: MacVPN connects again and the sign-in or code window comes up. MacVPN does not reconnect such a connection by itself, so no window pops up while you are away. The server's own message is in the connection's log (`[mgmt] the server says: …`).
 
 While MacVPN waits, the menu bar icon is a key and the row says **Waiting for authentication**. **Cancel** stops the connection attempt.
 
@@ -138,9 +141,9 @@ Exports never contain passwords or PSKs. They carry the connection's folder and 
 2. Click it, read the notes, then click **Download and Install**.
 3. Answer the questions about unsaved changes and active connections. MacVPN checks the signature, replaces itself and restarts.
 4. If macOS asks whether MacVPN may use its Keychain item (the vault key, at most once per update), click **Always Allow**, but only if the prompt names MacVPN at `/Applications/MacVPN.app`.
-5. If **System Status** opens with **Update required**, click **Authorize** and enter your admin password. Updating from 1.x to 2.0 always asks for this once (**Update required (8 → 9)**); until then OpenVPN, WireGuard, IKEv2 and SSTP connections are greyed.
+5. If **System Status** opens with **Update required**, click **Authorize** and enter your admin password. An update that brings a new root layer asks for this once, for example **Update required (20 → 21)** when coming from 2.1.15, or **Update required (12 → 21)** from 2.0.7 or 2.1.0–2.1.5. Active VPN connections are disconnected first. Until then OpenVPN, WireGuard, IKEv2 and SSTP connections are greyed (**Not ready: Permissions (root scripts + sudoers) – System Status**).
 
-Coming from 1.1? Follow [section 13](#13-upgrade-from-11). Coming from 0.x? Read [Upgrading from 0.x](user-guide.en.md#81-upgrading-from-0x) first. Details: [user guide, 8](user-guide.en.md#8-updates) and [Upgrading from 1.5](user-guide.en.md#84-upgrading-from-15).
+While **Check for Updates Now** looks for a new version, its arrow turns. Coming from 1.1? Follow [section 13](#13-upgrade-from-11). Coming from 0.x? Read [Upgrading from 0.x](user-guide.en.md#81-upgrading-from-0x) first. Details: [user guide, 8](user-guide.en.md#8-updates), [Upgrading from 1.5](user-guide.en.md#84-upgrading-from-15) and [Upgrading from 2.0](user-guide.en.md#85-upgrading-from-20).
 
 ## 10. Start MacVPN at login
 
@@ -205,7 +208,16 @@ Fix the folder's owner in Terminal as the message says, then click **Authorize**
 The notification says why: **You are on a different network.**, **The VPN’s network is directly reachable here.** (for example at the office), or **Unlock the vault to reconnect.** Connect it by hand. [More](user-guide.en.md#55-reconnect-automatically)
 
 **Websites do not open on my normal network with no VPN connected.**
-An older MacVPN could leave a VPN's DNS server set after a crash or a restart while connected. Remove the VPN's DNS servers once in **System Settings → Network →** the service **→ Details… → DNS**. From 2.0 the root layer restores the DNS itself. [More](user-guide.en.md#56-dns-while-connected)
+MacVPN 1.5 or older could leave a VPN's DNS server set after a crash or a restart while connected. Remove the VPN's DNS servers once in **System Settings → Network →** the service **→ Details… → DNS**. From 2.1.8 (root layer 15) the VPN's DNS is never written to your network settings, so a crash or a restart leaves nothing behind. [More](user-guide.en.md#56-dns-while-connected)
+
+**A notification says "The VPN's DNS does not resolve internet names; only the VPN's domains use it now."**
+The connection is in **Automatic** DNS mode and the VPN's DNS cannot resolve internet names, so only the VPN's own domains use it and the internet keeps working. Nothing to do; when the VPN's DNS works again, you get **The VPN's DNS works again; every name uses it.** If an internal name still does not resolve, add its domain under **Own domains** ([section 25](#25-choose-how-a-connection-uses-dns)). [More](user-guide.en.md#56-dns-while-connected)
+
+**Internal names do not resolve, and the log says "The VPN sent no DNS; internal names will not resolve."**
+The VPN server pushes no DNS server. Enter the VPN's DNS server under **Own DNS servers** in the connection's **DNS** section, and its domain under **Own domains** ([section 25](#25-choose-how-a-connection-uses-dns)).
+
+**A notification says "The server ended the session. Click to sign in again."**
+The OpenVPN server ended the connection and wants a new sign-in (often after a few hours). Click the notification and sign in again ([section 5](#5-answer-a-code-or-sign-in-prompt-mfa)). [More](user-guide.en.md#712-the-reasons-in-notifications)
 
 **The update says the app's location is not writable.**
 Move MacVPN to the Applications folder and try again, or install the new DMG by hand.
@@ -234,9 +246,12 @@ It uses a shared credential. Change it in **Credentials**. [More](user-guide.en.
 **The backup cannot be opened.**
 The backup password is wrong, or the file is damaged; MacVPN does not tell which. [More](user-guide.en.md#14-backup-and-restore)
 
+**A team catalog shows "Not usable on this computer".**
+Its file source is a path from another kind of computer (for example a Windows share path in a backup restored from a PC). Click **Choose File…** next to the message and choose the catalog file on this Mac. [More](user-guide.en.md#161-subscribing-to-a-catalog)
+
 ## 13. Upgrade from 1.1
 
-The in-app update of 1.1 goes straight to the current version (2.0), and its first launch moves your data into the vault.
+The in-app update of 1.1 goes straight to the current version, and its first launch moves your data into the vault.
 
 
 1. Quit MacVPN 1.1 and copy its data: `cp -R ~/Library/Application\ Support/MacVPN ~/MacVPN-backup-1.1`. Keep your passwords at hand (for example in a password manager). Start MacVPN again.
@@ -245,7 +260,7 @@ The in-app update of 1.1 goes straight to the current version (2.0), and its fir
 4. Save the recovery key (it is shown only once), click **I Saved It**, type the group it asks for and click **Confirm**.
 5. While **Moving your data into the vault…** runs, answer every Keychain prompt that names MacVPN at `/Applications/MacVPN.app` with **Always Allow**.
 6. Check the result (**Your data is in the vault**) and click **Continue**, then **Done**.
-7. In **System Status**, click **Authorize** for **Update required (7 → 9)** and enter your admin password.
+7. In **System Status**, click **Authorize** for **Update required (7 → 21)** and enter your admin password.
 8. Connect each connection once.
 
 If the migration fails, nothing is deleted: click the menu's banner and try again. Details: [user guide, 8.2](user-guide.en.md#82-upgrading-from-11).
@@ -323,7 +338,7 @@ You need from your administrator: a subscription string (`macvpn-sub:…`), or t
 5. Click **Subscribe**. The connections appear in a folder named after the catalog, with a **Team** badge.
 6. Connect. The first time, MacVPN asks for your own user name and password for each credential slot (for example **Office AD**); tick **Save in vault**.
 
-MacVPN refreshes the catalog at launch, every 15 minutes and on wake; **Refresh now** checks at once. To leave, select the catalog and click **Unsubscribe…** (connections that are up are disconnected first). To keep a connection for yourself, use **Duplicate as personal connection…** first. Details: [user guide, 16](user-guide.en.md#16-team-catalogs).
+MacVPN refreshes the catalog at launch, every 15 minutes and on wake; **Refresh now** checks at once. A file source restored from a backup made on Windows (a `Z:\…` or `\\server\share\…` path) shows **Not usable on this computer**: click **Choose File…** and choose the catalog file on this Mac. To leave, select the catalog and click **Unsubscribe…** (connections that are up are disconnected first). To keep a connection for yourself, use **Duplicate as personal connection…** first. Details: [user guide, 16](user-guide.en.md#16-team-catalogs).
 
 ## 19. Share connections with your team (publish a catalog)
 
@@ -375,9 +390,11 @@ Your publications (each catalog's id, version and team key) are in the vault, ne
 
 **Appearance:** menu → **Settings** → **Appearance**: **Match System** (the default), **Light** or **Dark**. It applies at once to the menu and every window.
 
+**Language:** menu → **Settings** → **Language**: **Match System** (the default: the macOS language, English if it is neither English nor Hungarian), **English** or **Magyar**. It applies at once to the menu, every window and new notifications, without a restart.
+
 **Connection notifications:** MacVPN tells you when a connection connects, drops, is reconnected or fails, with a short reason in plain words. The notification names only the connection. Click it to open the connection's **Log** tab. To turn them off: menu → **Settings** → switch off **Connection Notifications**. Code and credential requests still notify you. To change how they look, use **System Settings → Notifications → MacVPN**.
 
-Details: [user guide, 2.2](user-guide.en.md#22-appearance) and [2.3](user-guide.en.md#23-connection-notifications).
+Details: [user guide, 2.2](user-guide.en.md#22-appearance), [the language note](user-guide.en.md) and [2.3](user-guide.en.md#23-connection-notifications).
 
 ## 23. Reconnect automatically after sleep
 
@@ -505,3 +522,32 @@ The same files import into LinVPN without an error or a risky setting, and the s
 - UniFi OpenVPN server export, as published: [WunderTech: How to Set Up OpenVPN on UniFi Devices](https://www.wundertech.net/how-to-set-up-openvpn-on-unifi-devices/); UniFi client steps: [LazyAdmin: UniFi VPN Server](https://lazyadmin.nl/network/unifi-vpn-server/).
 - pfSense: [OpenVPN Client Export package](https://docs.netgate.com/pfsense/en/latest/packages/openvpn-client-export.html) and its source, `openvpn-client-export.inc` in [pfsense/FreeBSD-ports](https://github.com/pfsense/FreeBSD-ports/tree/devel/security/pfSense-pkg-openvpn-client-export); [WireGuard](https://docs.netgate.com/pfsense/en/latest/vpn/wireguard/index.html); [IKEv2 with EAP-MSCHAPv2](https://docs.netgate.com/pfsense/en/latest/recipes/ipsec-mobile-ikev2-eap-mschapv2.html) and [its Windows client](https://docs.netgate.com/pfsense/en/latest/recipes/ipsec-mobile-ikev2-client-windows.html).
 - OPNsense: the client exporter's source, `PlainOpenVPN.php` in [opnsense/core](https://github.com/opnsense/core/blob/master/src/opnsense/mvc/app/library/OPNsense/OpenVPN/PlainOpenVPN.php); [WireGuard road warrior](https://docs.opnsense.org/manual/how-tos/wireguard-client.html); [IPsec](https://docs.opnsense.org/manual/vpnet.html).
+
+## 25. Choose how a connection uses DNS
+
+OpenVPN, WireGuard and SSTP connections have a **DNS** section in their editor (**Connections** window → the connection → **Settings**). The default suits most VPNs; change it only when names do not resolve as you expect.
+
+1. Choose the mode:
+   - **Automatic (recommended)** (the default): every name goes to the VPN's DNS. If that DNS cannot resolve internet names (MacVPN checks it at connect, then about every 5 minutes and 15 seconds after a network change), only the VPN's domains keep using it, the internet uses the local network's DNS, and a notification tells you. Full DNS comes back by itself when the VPN's DNS works again.
+   - **Full:** every name always goes to the VPN's DNS; MacVPN only warns (**The VPN's DNS does not answer.**) when it does not work.
+   - **Targeted:** only the VPN's domains go to the VPN's DNS; everything else stays on the local network's DNS. With a VPN that carries all traffic it works like Automatic.
+   - **Strict:** DNS never leaves the tunnel, even when the VPN's DNS does not work (no fallback, only a warning).
+2. If the VPN sends no DNS of its own, or you need extra internal domains, fill in **Own DNS servers** and **Own domains** (separated by commas, spaces or new lines). Own servers are used when the VPN sends none; tick **Use these instead of the VPN's DNS** to use them always.
+3. Click **Save** (⌘S). The new settings apply from the next connect.
+
+In Automatic and Full the local network's own names (for example `nas.lan` or the router) keep working while connected. The VPN's DNS is never written to your network settings, so a crash or a restart leaves nothing behind. A team catalog connection takes them from the catalog. IKEv2, L2TP, Cisco IPsec and system VPNs have no DNS section: macOS (or strongSwan) handles their DNS.
+
+Details: [user guide, 5.6](user-guide.en.md#56-dns-while-connected).
+
+## 26. Deliver configs to every Mac (managed configs, for administrators)
+
+An administrator can deliver `.ovpn`, WireGuard or strongSwan `.conf` and `.sstp` files with the tools already in use (Jamf Pro, Munki, a script). MacVPN imports them by itself into a read-only **Managed** folder of connections, keeps them in step with the files, and removes them when the files go away.
+
+1. Create the folder `/Library/Application Support/MacVPN/Managed/` as an administrator. Every part of the path must be owned by root and not writable by group or others (`sudo chown root:wheel …`, `sudo chmod 755 …`); MacVPN ignores a folder others can change.
+2. Copy the configs for every user into it (`root:wheel`, mode `644`), together with the files they reference (`ca.crt`, …).
+3. For a config with a personal certificate, put it into `Managed/<user>/` (the user's short name), readable only by that user: see the commands in the user guide.
+4. To change a config, replace its file; to withdraw it, delete the file. Replace files one by one: never delete the folder and create it again, because that removes every managed connection with its saved password.
+
+Users see the connections in the **Managed** folder with a **Managed** badge. They connect them as usual; MacVPN asks for the user name and password at the first connect, and **Save in vault** keeps them. **Connections** window → **Team catalogs** → **Managed configs** shows the folder's status, the last sync and the files that were left out; **Sync now** reads the folder at once.
+
+Details: [user guide, 17](user-guide.en.md#17-managed-configs-for-administrators).

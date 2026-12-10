@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds LinVPN's .deb on Linux, the counterpart of build-dmg.sh and build-msi.sh (LinVPN plan, Task 21; L-b Task 20
 # added LinVPN's NetworkManager OpenVPN service, linvpn-logd and the GPL source). One architecture per run, this
-# machine's (`dpkg --print-architecture`: amd64 or arm64); CI runs it on an amd64 and an arm64 runner (ubuntu-24.04,
-# so the package runs on Ubuntu 24.04+ and Debian 13).
+# machine's (`dpkg --print-architecture`: amd64 or arm64); CI runs it on an amd64 and an arm64 runner in an
+# ubuntu:26.04 container, so the package needs Ubuntu 26.04+ (glibc 2.43, NetworkManager 1.54.3).
 #   1. the three version numbers agree; no build-changing variable leaks in; the NM service's build dependencies are
 #      there; the UI's packages (npm ci) and the crate sources (cargo fetch); THIRD-PARTY-NOTICES.linux.txt current
 #   2. the UI, the release app (`tauri build --no-bundle`: custom-protocol, tauri.linux.conf.json → target/release/

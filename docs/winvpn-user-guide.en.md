@@ -2,13 +2,26 @@
 
 [Magyar változat](winvpn-user-guide.hu.md)
 
-WinVPN is the Windows version of [MacVPN](user-guide.en.md): an app in the notification area of the taskbar for Windows 10 and 11 (x64 or ARM64) that keeps OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec and Cisco IPsec connections in one place, connects them, and lists the VPNs you set up in Windows itself. Connections and their passwords are kept in an encrypted vault. WinVPN and MacVPN share their code, their vault, backup and team catalog formats, and this guide follows the structure of the MacVPN guide.
+WinVPN is the Windows version of [MacVPN](user-guide.en.md): an app in the notification area of the taskbar for Windows 10 and 11 (x64 or ARM64) that keeps OpenVPN, WireGuard, IKEv2 (strongSwan), SSTP, L2TP/IPsec and Cisco IPsec connections in one place, connects them, and lists the VPNs you set up in Windows itself. Connections and their passwords are kept in an encrypted vault. WinVPN, MacVPN and [LinVPN](linvpn-user-guide.en.md) share their code, their vault, backup and team catalog formats, and this guide follows the structure of the MacVPN guide.
 
 - **Short, task-oriented steps** (install, connect, back up, uninstall, …): the [WinVPN How-to](winvpn-how-to.en.md).
 - **Everything WinVPN connects, and how:** OpenVPN and WireGuard through the **WinVPN Service** (see [1.3](#13-the-winvpn-service)); L2TP/IPsec, IKEv2 and SSTP through **Windows' own VPN client** (see [1.5](#15-wireguard-and-the-windows-vpn-client)). **Cisco IPsec** connections are kept, but Windows cannot connect them (see [3.4](#34-l2tpipsec-and-cisco-ipsec)).
 - Developers who want another program on this PC to bring WinVPN connections up and down (**Paired apps** in the Connections window) should read the [Control API guide](control-api.md#11-windows-winvpn) and the [example client](../examples/macvpn-control-client/README.md#windows).
 
 > **Language:** WinVPN follows the Windows display language and your preferred languages (Settings → Time & language → Language & region). It is available in English and Hungarian. If neither is among your preferred languages, it uses English. To use another language than the system's, choose it in **Settings → Language**: **Match System** (the default), **English** or **Magyar**. The switch applies at once to the popover, every open window, the tray icon's tooltip, and the notifications and messages shown afterwards; no restart is needed. WinVPN remembers it across restarts. It is a setting of this Windows account, not part of a backup. This guide uses the English labels; the [Hungarian guide](winvpn-user-guide.hu.md) shows the Hungarian ones.
+
+## What's new in 2.1
+
+- **Language setting** (2.1.3): **Settings → Language** chooses **Match System**, **English** or **Magyar**, at once, without a restart. See the Language note above.
+- **DNS settings per connection** (2.1.15): OpenVPN, WireGuard and SSTP connections have a **DNS** section with the modes **Automatic (recommended)**, **Full**, **Targeted** and **Strict**, and your own DNS servers and domains. See [5.6](#56-dns-while-connected).
+- **Managed configs** (2.1.17): administrators deliver configs through `C:\ProgramData\WinVPN-Managed\`; they appear in a read-only **Managed** folder. See [17](#17-managed-configs-for-administrators).
+- **VPN before Windows sign-in** (2.1.17, optional, off by default, a preview): a **WinVPN pre-logon VPN** tile on the Windows sign-in screen. See [18](#18-pre-logon-vpn-for-administrators).
+- **Sign in again when the server ends the session** (2.1.14): a notification, **The server ended the session. Click to sign in again.**, connects again on a click. See [7.12](#712-the-reasons-in-notifications).
+- **The code and credential windows take the keyboard** once their one-second input lock is over (2.1.5). See [5.2](#52-multi-factor-authentication-mfa).
+- **A seen error goes away** (2.1.13): a failed or dropped connection shows as plain off once you have opened the popover and closed it again; the notification and the log keep the reason.
+- **Team catalogs:** a file source restored from a Mac or a Linux computer asks for the file on this PC instead of failing (2.1.17). See [16.1](#161-subscribing-to-a-catalog).
+- **Fixes:** OpenVPN 2.7 connections no longer time out after 30 seconds although connected (2.1.16, see [7.3](#73-timeout)); OpenVPN no longer restarts hundreds of times a second while there is no network (2.1.13); updating OpenVPN and installing WinVPN updates under a standard account with an administrator's password work (2.1.1, 2.1.2); fewer background wake-ups for a longer battery life (2.1.5, 2.1.11, 2.1.12).
+- **Backups** restore across WinVPN, MacVPN and LinVPN (the Linux version, from 2.1.0).
 
 ## What's new in 2.0.7
 
@@ -70,7 +83,7 @@ WinVPN comes as an MSI installer, one per processor type:
 - `WinVPN-x.y.z-x64.msi` for Intel and AMD processors (most PCs),
 - `WinVPN-x.y.z-arm64.msi` for ARM processors (for example Snapdragon; built and checked, but not yet tested on ARM hardware).
 
-An **administrator** installs it: double-click the MSI and confirm the administrator prompt. WinVPN is installed for every user of the PC into `C:\Program Files\WinVPN`: `WinVPN.exe` (the app), `WinVPNService.exe` (the WinVPN Service, see [1.3](#13-the-winvpn-service)), `wireguard.dll` (WireGuard's signed driver library) and `THIRD-PARTY-NOTICES.txt` (the licences of the components it ships), with a **WinVPN** entry in the Start menu. The folder cannot be changed: the WinVPN Service runs from it with full rights, so only administrators may change it, and the service does not start from any other folder. An older WinVPN cannot be installed over a newer one (uninstall first); the same version can be installed again. WinVPN's windows use the Microsoft Edge WebView2 Runtime, which Windows 11 already has; if it is missing, the installer downloads it (this needs an internet connection).
+An **administrator** installs it: double-click the MSI and confirm the administrator prompt. WinVPN is installed for every user of the PC into `C:\Program Files\WinVPN`: `WinVPN.exe` (the app), `WinVPNService.exe` (the WinVPN Service, see [1.3](#13-the-winvpn-service)), `wireguard.dll` (WireGuard's signed driver library) and `THIRD-PARTY-NOTICES.txt` (the licences of the components it ships), with a **WinVPN** entry in the Start menu. The optional pre-logon VPN adds `WinVPNPLAP.dll`; it is installed only when an administrator asks for it (see [18.1](#181-turning-it-on)). The folder cannot be changed: the WinVPN Service runs from it with full rights, so only administrators may change it, and the service does not start from any other folder. An older WinVPN cannot be installed over a newer one (uninstall first); the same version can be installed again. WinVPN's windows use the Microsoft Edge WebView2 Runtime, which Windows 11 already has; if it is missing, the installer downloads it (this needs an internet connection).
 
 Running the same installer again repairs the installation; it never installs a second copy. A newer MSI installed over an older WinVPN (also over the 1.5.0 preview) updates it and keeps your data (see [8.1](#81-upgrading-from-the-15-preview)).
 
@@ -86,6 +99,7 @@ OpenVPN and WireGuard need system rights to create network adapters, routes and 
 - **Signing out ends them.** When you sign out, the service takes down your OpenVPN and WireGuard connections. Locking the screen or switching users keeps them.
 - **It checks what it runs:** `openvpn.exe` only from an installation in an administrators-only folder, signed by **OpenVPN Inc.** and at least version 2.6.0; `wireguard.dll` only when it is signed by **WireGuard LLC**.
 - **Its data** is in `C:\ProgramData\WinVPN` (readable only by administrators and the system): the connection logs (`logs`, passwords and codes masked, see [6](#6-debug-mode-and-the-log)), its own log `service.log` and downloaded engines (`engines`). If an ordinary user created that folder before the installation, the service does not trust it: **System Status** says **The folder … has unsafe permissions. An administrator must delete it, then restart the WinVPN Service.**
+- **The managed folders:** when it starts, the service creates `C:\ProgramData\WinVPN-Managed` (configs delivered by an administrator, see [17](#17-managed-configs-for-administrators)) and its `prelogon` sub-folder (see [18.2](#182-the-folder)), if they are missing. Empty folders change nothing.
 - If the service stops unexpectedly, Windows restarts it (after 5 s, then after 30 s). If it is missing or from another WinVPN version, **System Status** says **The WinVPN Service is missing or from another WinVPN version. Repair WinVPN: Settings → Apps → Installed apps → WinVPN → Modify → Repair.**; if it does not answer, **The WinVPN Service is not reachable.** OpenVPN and WireGuard connections then cannot connect; L2TP/IPsec, IKEv2, SSTP and system VPNs still can (they do not use the service). Until it is fixed, the **System Status** tile has a **!** mark and the window opens by itself at launch.
 
 ### 1.4 OpenVPN Community
@@ -164,6 +178,7 @@ WinVPN shows Windows notifications, for example when a code is needed, when a te
 - They name only the connection, never a server, an address, a user name or an error message (notifications can be seen on the lock screen); while the vault is locked, not even the connection (**A VPN connection dropped**, …).
 - A disconnect you start (also by quitting WinVPN, signing out, or when a paired app lets go) is never notified, and neither is a connection that is already up when WinVPN starts.
 - **Settings → Connection Notifications** (on by default) turns them off; the notifications that ask you for something (a code, credentials) and the team catalog notices stay.
+- **The server ended the session** (from 2.1.14, OpenVPN): some servers end a running connection after a few hours and ask for a new sign-in. The notification then says **The server ended the session. Click to sign in again.**; a click connects again, and the sign-in or code window comes up. WinVPN does not reconnect by itself, so no window pops up while you are away. The server's own message is only in the connection's log (`[mgmt] the server says: …`).
 - Toasts appear only from the installed WinVPN (started from the Start menu). A click on an old notification, after WinVPN restarted or when more than 32 newer ones arrived, does nothing.
 
 ### 2.4 Missing VPN engines
@@ -353,6 +368,8 @@ If one file cannot be recognized or cannot be imported, the other files are stil
 
 A file in a OneDrive folder that is only online is downloaded when WinVPN reads it. A `pkcs12 client.p12` file is embedded the same way, as base64 in a `<pkcs12>` block. A username/password file in `auth-user-pass` (for example `auth-user-pass auth.cfg`) is never copied into the config: if it is inside the folder, at most 1 KB and has exactly two lines, WinVPN asks **Use the credentials from … for this connection?**; if you choose **Use**, it stores them in the connection's **Username** and **Password** fields (in the vault). An `askpass pass.txt` file is handled the same way for the **Private key password**.
 
+**OpenVPN `management` lines** (`management`, `management-hold`, `management-query-passwords`, for example in a profile made for OpenVPN GUI's pre-logon mode) are commented out on import (`# [disabled on import] …`), because WinVPN runs OpenVPN with its own management interface; the rest of the profile imports normally. Typed into the editor, they are refused as forbidden.
+
 **Checking imported configs.** The imported config is checked right away with the same rules as **Save**. If it has problems, it is still imported, and its editor opens with the problems in red. If it contains risky settings, the import message says so, and the editor shows them in the yellow **Risky settings** panel. An IKEv2 or SSTP config with a setting Windows does not support is imported and shown greyed with its reason (see [3.3](#33-ikev2-strongswan), [3.6](#36-sstp)).
 
 **Export.** The export icon in the connection header (**Export… (passwords are never included)**) saves the config in its original format: `.ovpn`, WireGuard `.conf`, `.swanctl.conf`, `.sstp`, or `.mobileconfig` for L2TP and Cisco IPsec.
@@ -403,7 +420,7 @@ The popover and the list in the **Connections** window use the same order. Conne
 
 WinVPN handles one-time codes (OTP, TOTP, token PIN) and sign-in in the browser (SAML / SSO, push approval), exactly as MacVPN does. A code is never stored and never written to the log.
 
-**The code window.** When a code is needed, a small window opens with the connection's name, the question from the server (or from the config), a **Code** field, **Cancel** and **Continue**. The field hides what you type unless the server asks to show it. The window expires after 2 minutes, and the connection then fails with **Authentication was not completed in time**. While WinVPN waits, the row shows **Waiting for authentication** and the notification-area icon becomes a key. The window does not take the keyboard away from the app you are using: you also get a notification ("…: authentication needed"); click the notification or the window to type the code. Text from the server is marked **The VPN server says:**. For about a second after it appears, the window ignores input, so a stray keypress cannot answer it. Disconnecting closes the window and stops the attempt.
+**The code window.** When a code is needed, a small window opens with the connection's name, the question from the server (or from the config), a **Code** field, **Cancel** and **Continue**. The field hides what you type unless the server asks to show it. The window expires after 2 minutes, and the connection then fails with **Authentication was not completed in time**. While WinVPN waits, the row shows **Waiting for authentication** and the notification-area icon becomes a key. Text from the server is marked **The VPN server says:**. For about a second after it appears, the window ignores input, so a stray keypress meant for the app you are using cannot answer it; then (from 2.1.5) it takes the keyboard, with the caret in the **Code** field, so you can type at once. You also get a notification ("…: authentication needed"); if the window did not come to the front, click it or the notification. Disconnecting closes the window and stops the attempt.
 
 **OpenVPN: automatic.** Nothing to set up:
 
@@ -429,7 +446,7 @@ If a connection needs a user name, password, shared secret (PSK) or private key 
 - **Save happens only after the connection is up.** A wrong password is never stored.
 - **Wrong user name or password:** if the server rejects the sign-in (OpenVPN `AUTH_FAILED`, SSTP and IKEv2 with EAP: **Authentication failed (wrong user name or password)** / **Authentication failed (EAP)**), the window opens **once** more with **Sign-in failed — check the username and password** and the user name filled in. A second failure ends with the normal error and notification. L2TP/IPsec does not ask again (as in MacVPN); its error says the sign-in failed.
 - **Cancel** (or Escape, or closing the window) stops the connect without an error or a notification. Disconnecting while the window is open closes it. It expires after 2 minutes, which counts as Cancel.
-- **Like the code window,** it does not take the keyboard away from the app you are using: click the window or the "…: credentials needed" notification to type. It ignores input for about a second after it appears, and it has no default button: Enter does nothing, so click **Connect**. While it is open, the row shows **Waiting for authentication**.
+- **Like the code window,** it ignores input for about a second after it appears, then takes the keyboard with the caret in the first empty field (from 2.1.5); if it did not come to the front, click it or the "…: credentials needed" notification. It has no default button: Enter does nothing, so click **Connect**. While it is open, the row shows **Waiting for authentication**.
 - **PKCS#12:** WinVPN asks for the **Private key password** of a `<pkcs12>` file only when the file does not open with an empty password (OpenVPN tries an empty one first). A file WinVPN cannot read is asked for too.
 - What you type goes to the VPN engine for this connect. WinVPN wipes its own copies after use; copies the system makes on the way (the web view and the app's internal messaging) cannot be wiped by WinVPN. What you type is never written to the log, and never appears on a command line. A control-API client only sees the state `waiting_for_credentials`, and `credentials_cancelled` if you cancel.
 
@@ -568,6 +585,7 @@ The encrypted channel was not established. A typical line: `TLS Error: TLS key n
 Message: **Timed out: the connection was not established within 30 s** (OpenVPN, WireGuard), **Timed out** (L2TP/IPsec, IKEv2, SSTP: WinVPN waits up to 150 seconds, then hangs up). The connection did not come up in time, so WinVPN stopped it.
 
 - Check your internet connection and whether the server is reachable.
+- **OpenVPN 2.7, and the server shows the connection as up:** WinVPN 2.1.15 and older waited for OpenVPN's "Initialization Sequence Completed" line, which OpenVPN 2.7 mutes when a connect prints many lines of one kind (for example many pushed DNS servers and routes). From 2.1.16 the WinVPN Service learns that the connection is up from OpenVPN's management interface: update WinVPN (see [8](#8-updates)).
 - Look at the last lines of the log. The real cause is often there (for example a TLS error or an unreachable server).
 
 ### 7.4 No WireGuard handshake
@@ -690,6 +708,7 @@ A notification about a drop or a failure (see [2.3](#23-notifications)) gives on
 | **The server stopped responding.** | `Inactivity timeout (--ping-restart)`, `Inactivity timeout (--ping-exit)` (OpenVPN), `peer not responding` | tried |
 | **The server could not be reached.** | `TLS key negotiation failed`, `Connection refused`, `Connection timed out`, `Windows error 800:`, `809:`, `815:`, `0x8007274C:` | tried |
 | **The server’s name could not be resolved.** | `Cannot resolve host address`, `Windows error 868:` | tried |
+| **The server ended the session. Click to sign in again.** (from 2.1.14) | `[mgmt] the server ended the session: a new sign-in is needed` (OpenVPN: the server ended a running session with `AUTH_FAILED`, for example a sign-in that expires after a few hours; the line before it, `[mgmt] the server says: …`, is the server's own message) | not tried: click the notification to connect again; the sign-in or code window comes up |
 | **The server refused the sign-in.** | `AUTH_FAILED`, `Windows error 691:`, `Windows error 13801:` | not tried |
 | **A certificate was not accepted.** | `VERIFY ERROR`, `certificate verify failed`, `Windows error 13806:`, `Windows error 0x800B0109:`, `0x80092013:`, `0x800B010F:` | not tried |
 | **The network connection was lost.** | `Network is unreachable`, `No route to host` | tried |
@@ -703,7 +722,7 @@ Anything else gives **Click to see the log.** (**Open WinVPN for details** for a
 WinVPN looks for new versions on the GitHub Releases page: at launch, then once every 24 hours. This works in the installed WinVPN (not in a development build).
 
 - When a newer version exists, the popover shows **Update available: vX.Y.Z**. Clicking it opens the **Update** window with the release notes and the installed version. **Later** closes it; **Open the Release on GitHub** opens the release page.
-- The **Download and Install** button:
+- The **Download and Install** button (it asks GitHub once more first, so it always installs the newest release that can be offered):
   1. downloads the MSI for this PC's processor (`WinVPN-X.Y.Z-x64.msi` or `-arm64.msi`), its `.sha256` file and its `.sig` signature, verifies the SHA-256 checksum, and checks that the signature was made by the maintainer's offline key for exactly this version and this installer file. If the signature is missing or not valid, it stops with **The update is not signed by the WinVPN maintainer** and installs nothing;
   2. asks about unsaved changes and active connections, just like quitting (**Updating WinVPN disconnects active VPN connections.**: the installer restarts the WinVPN Service);
   3. asks for an **administrator's confirmation** (as the first installation did; a standard user needs an administrator's password), then quits; Windows Installer updates WinVPN and the WinVPN Service, and WinVPN starts again by itself.
@@ -931,7 +950,7 @@ Other secrets (PSK, private key password, one-time-code settings) stay with each
 
 ## 14. Backup and restore
 
-The per-connection export (see [4](#4-import-and-export)) never contains passwords. For reinstalling Windows or moving to another PC there is a **full backup**: one encrypted file with everything. WinVPN and MacVPN use the same backup format, so you can also move from a Mac to a PC this way.
+The per-connection export (see [4](#4-import-and-export)) never contains passwords. For reinstalling Windows or moving to another PC there is a **full backup**: one encrypted file with everything. WinVPN, MacVPN and LinVPN use the same backup format, so you can also move from a Mac or a Linux computer to a PC this way.
 
 ### 14.1 What a backup contains
 
@@ -956,7 +975,7 @@ A backup with admin keys can sign catalogs for your team: protect it like the ad
 ### 14.3 Restore on a new PC
 
 1. Install WinVPN, and start it.
-2. In the **Set Up the Vault** window, click **Restore from backup…**. (This needs a new, empty vault.) A backup made by MacVPN works too.
+2. In the **Set Up the Vault** window, click **Restore from backup…**. (This needs a new, empty vault.) A backup made by MacVPN or LinVPN works too.
 3. **Choose File…**, enter the **Backup password**, and click **Open Backup**.
 4. Choose a new master password for this PC and save the new recovery key, as in [11.1](#111-master-password-and-recovery-key).
 5. Everything is restored in one step. Then follow the after-restore steps in [14.5](#145-after-a-restore).
@@ -1183,6 +1202,8 @@ The managed connections are part of a backup like a team catalog subscription. A
 ## 18. Pre-logon VPN (for administrators)
 
 With the **pre-logon VPN** a user can connect a VPN on the Windows sign-in screen, before signing in to Windows. It is meant for PCs that need the company network to sign in: a domain account whose password changed, the first sign-in on a new PC, or Group Policy and logon scripts that must reach the domain controllers. An administrator puts the configs into a folder only administrators can read; users cannot add or change them. Only OpenVPN configs can be used.
+
+> **New in 2.1.17, a preview.** The pre-logon VPN has so far been checked only in automated tests, not yet on a real Windows sign-in screen. Try it on a test PC before you roll it out.
 
 ### 18.1 Turning it on
 

@@ -2,7 +2,7 @@
 
 [Magyar változat](winvpn-how-to.hu.md)
 
-Short step-by-step instructions for WinVPN 2.0 on Windows 10 and 11. The [WinVPN user guide](winvpn-user-guide.en.md) has the details; the links below point to its chapters. (MacVPN on a Mac: [MacVPN How-to](how-to.en.md).)
+Short step-by-step instructions for WinVPN 2.1 on Windows 10 and 11. The [WinVPN user guide](winvpn-user-guide.en.md) has the details; the links below point to its chapters. (MacVPN on a Mac: [MacVPN How-to](how-to.en.md).)
 
 ## Contents
 
@@ -33,6 +33,11 @@ Short step-by-step instructions for WinVPN 2.0 on Windows 10 and 11. The [WinVPN
 25. [Choose the appearance and the connection notifications](#25-choose-the-appearance-and-the-connection-notifications)
 26. [Reconnect automatically after sleep](#26-reconnect-automatically-after-sleep)
 27. [Connect to a UniFi, pfSense or OPNsense VPN](#27-connect-to-a-unifi-pfsense-or-opnsense-vpn)
+28. [Choose the language](#28-choose-the-language)
+29. [Set a connection's DNS](#29-set-a-connections-dns)
+30. [Deliver VPN configs to PCs (administrators)](#30-deliver-vpn-configs-to-pcs-administrators)
+31. [Turn on the VPN before Windows sign-in (administrators)](#31-turn-on-the-vpn-before-windows-sign-in-administrators)
+32. [Connect a VPN on the Windows sign-in screen](#32-connect-a-vpn-on-the-windows-sign-in-screen)
 
 ---
 
@@ -44,7 +49,7 @@ You need Windows 10 or 11 and an administrator to install.
 2. Double-click it. SmartScreen may warn (**Windows protected your PC**): click **More info** → **Run anyway**. An administrator confirms the prompt.
 3. Start **WinVPN** from the Start menu. A shield appears in the notification area, and the **Set Up the Vault** window opens: choose a master password and save the recovery key ([section 14](#14-set-up-lock-and-unlock-the-vault)).
 
-The installer also adds the **WinVPN Service**, which connects OpenVPN and WireGuard. Details: [user guide, 1](winvpn-user-guide.en.md#1-installation).
+The installer also adds the **WinVPN Service**, which connects OpenVPN and WireGuard. The VPN on the Windows sign-in screen is an optional part that a plain double-click does not install: see [section 31](#31-turn-on-the-vpn-before-windows-sign-in-administrators). Details: [user guide, 1](winvpn-user-guide.en.md#1-installation).
 
 ## 2. Finish the setup
 
@@ -66,6 +71,7 @@ Open the popover → **New Connection / Import…** (or **Manage Connections…*
 - **L2TP/IPsec:** server, account name, password and PSK; **Save** writes its Windows VPN entry at once, nothing to approve.
 - **IKEv2:** use EAP-MSCHAPv2 (user name and password) or a computer certificate; Windows does not support IKEv2 with a pre-shared key. The grey line under the editor shows what Windows will use.
 - **SSTP with a company CA:** choose **Custom CA file**, then **Trust This CA in Windows…** (an administrator confirms once).
+- **From your administrator:** connections your organisation delivers appear by themselves in a read-only **Managed** folder ([section 30](#30-deliver-vpn-configs-to-pcs-administrators)). `management` lines of an OpenVPN profile (for example one made for OpenVPN GUI) are commented out on import.
 
 A greyed connection shows why Windows cannot run it. **New** offers only the types that can be used here (never Cisco IPsec). Details: [user guide, 3](winvpn-user-guide.en.md#3-adding-connections-by-type).
 
@@ -80,9 +86,10 @@ Details: [user guide, 5](winvpn-user-guide.en.md#5-connecting).
 
 ## 5. Answer a code or sign-in prompt (MFA)
 
-1. When the server asks for a code, a small window appears (and a notification "…: authentication needed"). Click it, type the code, click **Continue**, within 2 minutes.
+1. When the server asks for a code, a small window appears (and a notification "…: authentication needed"). After about a second it takes the keyboard, with the caret in the code field (if it does not, click it). Type the code and click **Continue**, within 2 minutes.
 2. For a sign-in in the browser, click **Open in Browser**, sign in or approve the push, and come back; WinVPN waits up to 5 minutes.
 3. If your server wants the code after the password: in the connection's settings turn on **Ask for a one-time code at connect and append it to the password** and pick the **Separator**.
+4. If the server ends a running OpenVPN session (for example after a few hours) and wants a new sign-in, the notification says **The server ended the session. Click to sign in again.** Click it: WinVPN connects again and the sign-in or code window comes up. It does not reconnect by itself.
 
 Details: [user guide, 5.2](winvpn-user-guide.en.md#52-multi-factor-authentication-mfa).
 
@@ -159,6 +166,18 @@ Connect in debug mode and look at the `Windows error` line; the table in the gui
 **WireGuard is green but no traffic flows.**
 Usually a wrong `Endpoint`, `PublicKey` or `AllowedIPs`, or the network blocks UDP. [More](winvpn-user-guide.en.md#74-no-wireguard-handshake)
 
+**OpenVPN: "Timed out: the connection was not established within 30 s", but the server shows it connected.**
+WinVPN 2.1.15 and older waited for a line that OpenVPN 2.7 can mute when the server pushes many DNS servers or routes. Update WinVPN to 2.1.16 or later ([section 9](#9-update-winvpn)). [More](winvpn-user-guide.en.md#73-timeout)
+
+**"The server ended the session. Click to sign in again."**
+The server ended a running OpenVPN session and wants a new sign-in. Click the notification: the sign-in or code window comes up. The server's own message is in the connection's log (`[mgmt] the server says: …`). [More](winvpn-user-guide.en.md#712-the-reasons-in-notifications)
+
+**"The VPN's DNS does not resolve internet names; only the VPN's domains use it now."**
+In the **Automatic** DNS mode the VPN's DNS failed the check, so internet names go to your network's DNS meanwhile; the VPN's own names still work. WinVPN switches back by itself (**The VPN's DNS works again; every name uses it.**). See [section 29](#29-set-a-connections-dns).
+
+**A team catalog says "Not usable on this computer".**
+It was restored from a backup (or subscribed with a string) made on a Mac or a Linux computer, with a file path of that computer. Click **Choose File…** and choose the catalog file on this PC. [More](winvpn-user-guide.en.md#161-subscribing-to-a-catalog)
+
 **The code window expired ("Authentication was not completed in time").**
 Connect again and enter the code within 2 minutes (5 minutes for a browser sign-in). [More](winvpn-user-guide.en.md#711-one-time-code-and-sign-in-in-the-browser-mfa)
 
@@ -198,7 +217,7 @@ Details: [user guide, 11](winvpn-user-guide.en.md#11-vault).
 ## 17. Back up everything and restore
 
 1. Popover → **Settings** → **Back Up Everything…**: a backup password (twice) and your master password, **Back Up…**, choose where to save.
-2. On a new PC (or after reinstalling Windows): in **Set Up the Vault** click **Restore from backup…**, choose the file, enter its password. A MacVPN backup works too.
+2. On a new PC (or after reinstalling Windows): in **Set Up the Vault** click **Restore from backup…**, choose the file, enter its password. A MacVPN or LinVPN backup works too.
 3. Into an existing vault: **Settings** → **Restore from Backup…**, then **Merge** or **Replace everything**.
 
 L2TP connections get their Windows VPN entries at once. Details: [user guide, 14](winvpn-user-guide.en.md#14-backup-and-restore).
@@ -297,3 +316,56 @@ These gateways and firewalls make client files that WinVPN imports as they are. 
 - **WireGuard:** pfSense has no client export (write the `.conf` from the peer, see the MacVPN section); OPNsense's **VPN → WireGuard → Peer generator** shows one to copy. IPv6, several `AllowedIPs` and DNS search domains work.
 - **IPsec (mobile clients) — IKEv2 only, with EAP-MSCHAPv2 or a computer certificate.** Write the `swanctl.conf` as in the MacVPN section; WinVPN translates it. Windows uses one IKE and one ESP combination: the first of your `proposals` / `esp_proposals` it supports (Netgate's recipe works: AES-256-GCM with DH 16 is skipped, AES-256 / SHA-256 / DH 14 is used, ESP AES-256-GCM with PFS 14). Give the firewall's Phase 1 at least one of AES-256 / SHA-256 / DH 14 or AES-GCM / ECP-256, as Windows offers nothing else. `remote_addrs` must be the name in the server certificate, and the CA must be trusted (**Trust This CA in Windows…**).
 - **Not on Windows:** IKEv2 with a **pre-shared key** and **EAP-TLS** (the Windows IKEv2 client here signs in with EAP-MSCHAPv2 or the computer certificate), and the IKEv1 **XAuth "Cisco-style"** mobile setup (Windows has no Cisco IPsec client). Ask for EAP-MSCHAPv2 or a computer certificate, see [user guide, 3.3](winvpn-user-guide.en.md#33-ikev2-strongswan).
+
+## 28. Choose the language
+
+Popover → **Settings** → **Language**: **Match System** (the default: follows Windows' language settings; English when neither English nor Hungarian is among your preferred languages), **English** or **Magyar**. It applies at once to the popover, every open window, the tray icon's tooltip and the notifications that follow; no restart is needed. It is a setting of this Windows account and is not part of a backup.
+
+Details: [user guide, the Language note at the top](winvpn-user-guide.en.md).
+
+## 29. Set a connection's DNS
+
+OpenVPN, WireGuard and SSTP connections (from 2.1.15):
+
+1. **Connections** window → the connection → the **DNS** section of its editor.
+2. Choose the mode:
+   - **Automatic (recommended)** (the default): every name goes to the VPN's DNS while it works. If it cannot resolve internet names, only the VPN's domains use it and you get a notification; when it works again, every name goes back to it.
+   - **Full:** every name always goes to the VPN's DNS; a failure only warns.
+   - **Targeted:** only the VPN's domains use the VPN's DNS.
+   - **Strict:** DNS never leaves the tunnel.
+3. Optional: **Own DNS servers** and **Own domains**, used when the VPN sends none, or always with **Use these instead of the VPN's DNS**.
+4. **Save** (Ctrl+S).
+
+Your local network's own names (the router, a NAS) keep working in Automatic and Full. The settings are removed at disconnect, also after a crash or a restart. L2TP/IPsec, IKEv2 and system VPNs have no DNS section: Windows applies the server's DNS. Details: [user guide, 5.6](winvpn-user-guide.en.md#56-dns-while-connected).
+
+## 30. Deliver VPN configs to PCs (administrators)
+
+With **managed configs** (from 2.1.17) you put `.ovpn`, `.conf` or `.sstp` files into a folder only administrators can write, and every user's WinVPN imports them into a read-only **Managed** folder of connections.
+
+1. Install WinVPN 2.1.17 or later. The **WinVPN Service** creates `C:\ProgramData\WinVPN-Managed\` with the right permissions when it starts. Do not create the folder yourself with `mkdir` or File Explorer: it would inherit permissions that let users write it, and WinVPN would ignore it.
+2. Copy the configs (and the files they reference, such as `ca.crt`) into it, as an administrator or as SYSTEM: with Group Policy Preferences → **Files**, an Intune platform script, or your deployment tool. Files directly in the folder are for every user of the PC.
+3. A config with a personal certificate goes into `WinVPN-Managed\<user>\` (the user's Windows sign-in name); give that sub-folder its own permissions with the `icacls.exe` line of the guide, so other users cannot read it.
+4. Users see the connections in the **Managed** folder of the popover and the Connections window. WinVPN asks for the user name and password at the first connect; **Save in vault** keeps them.
+5. To check: **Connections** window → **Team catalogs** → **Managed configs**: **Status** should be **In use**; files that were left out are listed with the reason. **Sync now** reads the folder at once.
+
+To change a config, replace its file; to withdraw it, delete the file. Replace files one by one: never delete the folder and create it again, as that removes every managed connection with its saved password. Details: [user guide, 17](winvpn-user-guide.en.md#17-managed-configs-for-administrators).
+
+## 31. Turn on the VPN before Windows sign-in (administrators)
+
+The **pre-logon VPN** (from 2.1.17) adds a **WinVPN pre-logon VPN** tile to the Windows sign-in screen, so users can connect an OpenVPN config before signing in (for example to sign in to a domain over the VPN). It is off by default. It is new and has so far been checked only in automated tests, not yet on a real Windows sign-in screen: treat it as a preview and try it on a test PC first.
+
+1. In an administrator PowerShell: `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL`. (`PRELOGON=1` works too, but only at a first install or when updating from 2.1.16 or older.) Later updates keep it.
+2. Copy the OpenVPN configs, and the files they reference, into `C:\ProgramData\WinVPN-Managed\prelogon\`, which the WinVPN Service creates and only SYSTEM and Administrators can read. *Copy* them (`Copy-Item`, Group Policy, Intune), do not move them: a moved file keeps its old permissions and is skipped.
+3. Restart the PC. The tile appears on the sign-in screen after a restart, or when every user has signed out.
+
+A config with a risky directive, or a non-OpenVPN file, is left out without a message on the tile; the reason is in `C:\ProgramData\WinVPN\service.log` (lines starting with `pre-logon:`). To turn it off: `msiexec.exe /i WinVPN-<version>-x64.msi REMOVE=PreLogon`. Details: [user guide, 18](winvpn-user-guide.en.md#18-pre-logon-vpn-for-administrators).
+
+## 32. Connect a VPN on the Windows sign-in screen
+
+When your administrator turned on the pre-logon VPN ([section 31](#31-turn-on-the-vpn-before-windows-sign-in-administrators)):
+
+1. On the sign-in screen, click **Network sign-in** (bottom right).
+2. Choose the config's tile, type your **Username** and **Password** (and a **One-time code** if the tile asks for one), and press the arrow. The tile says **Connecting…**; if the server asks for a code during the connection, a code field appears: type it and press the arrow again.
+3. When it says **Connected. You can sign in to Windows now.**, sign in as usual.
+
+After sign-in the connection stays up and appears in your WinVPN as a separate **Pre-logon** row: **Disconnect** (or the switch) takes it down; it cannot be edited there. It also goes down when you sign out. On the sign-in screen, pressing the arrow on the connected tile disconnects it. Sign-in in the browser is not available there. Details: [user guide, 18.4](winvpn-user-guide.en.md#184-using-it).
