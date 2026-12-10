@@ -85,9 +85,9 @@ impl ICredentialProviderEvents_Impl for Events_Impl {
     }
 }
 
-/// Records the status line LogonUI would show.
+/// Records the status line LogonUI would show, and the field the arrow was last moved next to.
 #[implement(ICredentialProviderCredentialEvents)]
-struct TileEvents(Arc<Mutex<Vec<String>>>);
+struct TileEvents(Arc<Mutex<Vec<String>>>, Arrow);
 
 impl ICredentialProviderCredentialEvents_Impl for TileEvents_Impl {
     fn SetFieldState(
@@ -128,7 +128,9 @@ impl ICredentialProviderCredentialEvents_Impl for TileEvents_Impl {
     fn AppendFieldComboBoxItem(&self, _: Ref<ICredentialProviderCredential>, _: u32, _: &PCWSTR) -> Result<()> {
         Ok(())
     }
-    fn SetFieldSubmitButton(&self, _: Ref<ICredentialProviderCredential>, _: u32, _: u32) -> Result<()> {
+    fn SetFieldSubmitButton(&self, _: Ref<ICredentialProviderCredential>, id: u32, adjacent: u32) -> Result<()> {
+        assert_eq!(id, Field::Submit.id());
+        *self.1.lock().unwrap() = Some(adjacent);
         Ok(())
     }
     fn OnCreatingWindow(&self) -> Result<HWND> {
@@ -231,13 +233,32 @@ fn tiles(p: &ICredentialProvider) -> u32 {
 }
 
 fn tile(p: &ICredentialProvider, index: u32) -> (ICredentialProviderCredential, Arc<Mutex<Vec<String>>>) {
+    let (c, seen, _) = tile_with_arrow(p, index);
+    (c, seen)
+}
+
+/// The field id the arrow was last moved next to (`SetFieldSubmitButton`).
+type Arrow = Arc<Mutex<Option<u32>>>;
+
+/// [`tile`] with the field the arrow was last moved next to.
+fn tile_with_arrow(
+    p: &ICredentialProvider,
+    index: u32,
+) -> (ICredentialProviderCredential, Arc<Mutex<Vec<String>>>, Arrow) {
     // SAFETY: an index below the count.
     let c = unsafe { p.GetCredentialAt(index) }.unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let events: ICredentialProviderCredentialEvents = TileEvents(seen.clone()).into();
+    let arrow = Arc::new(Mutex::new(None));
+    let events: ICredentialProviderCredentialEvents = TileEvents(seen.clone(), arrow.clone()).into();
     // SAFETY: plain COM call.
     unsafe { c.Advise(&events) }.unwrap();
-    (c, seen)
+    (c, seen, arrow)
+}
+
+/// The field `GetSubmitButtonValue` puts the arrow next to.
+fn arrow_next_to(c: &ICredentialProviderCredential) -> u32 {
+    // SAFETY: plain COM call.
+    unsafe { c.GetSubmitButtonValue(Field::Submit.id()) }.unwrap()
 }
 
 fn title(c: &ICredentialProviderCredential) -> String {
@@ -298,17 +319,23 @@ fn a_tile_per_config_then_connect_and_disconnect() {
 fn a_server_challenge_asks_for_the_code_then_connects() {
     let h = host();
     assert_eq!(tiles(&h.provider), 3);
-    let (mfa, seen) = tile(&h.provider, 0);
+    let (mfa, seen, arrow) = tile_with_arrow(&h.provider, 0);
     assert_eq!(title(&mfa), "Mfa");
+    assert_eq!(arrow_next_to(&mfa), Field::Password.id());
     set(&mfa, Field::User, "alice");
     set(&mfa, Field::Password, "pw");
     connect(&mfa, u32::MAX);
     let (response, text) = serialization(&mfa);
     assert_eq!((response, text.as_str()), (CPGSR_NO_CREDENTIAL_NOT_FINISHED, "Enter the code"));
     assert_eq!(seen.lock().unwrap().last().map(String::as_str), Some("Enter the code"));
+    // Only the code field is shown now: the arrow moves next to it.
+    assert_eq!(*arrow.lock().unwrap(), Some(Field::Code.id()));
+    assert_eq!(arrow_next_to(&mfa), Field::Code.id());
     set(&mfa, Field::Code, "123456");
     connect(&mfa, u32::MAX);
     assert_eq!(serialization(&mfa).0, CPGSR_NO_CREDENTIAL_FINISHED);
+    // Connected: no input field is left, the arrow (disconnect) sits next to the status line.
+    assert_eq!(*arrow.lock().unwrap(), Some(Field::Status.id()));
 }
 
 #[test]

@@ -210,3 +210,35 @@ fn the_first_shown_input_field_gets_the_focus() {
     let connected = Tile::new(config(A, vec![FieldKind::User]), Some(&(A.to_string(), "connected".to_string())));
     assert_eq!(connected.focused(), None);
 }
+
+#[test]
+fn the_arrow_sits_next_to_the_last_shown_input_field() {
+    // A static challenge: the code field (below the password), never the challenge text in the status line.
+    let mut c = config(A, vec![FieldKind::User, FieldKind::Password, FieldKind::Code]);
+    c.challenge = Some((true, "Token code".into()));
+    let t = Tile::new(c, None);
+    assert_eq!(t.submit_adjacent(), Field::Code);
+    // Without one: the password field, or the key password when that is the last.
+    let t = Tile::new(config(A, vec![FieldKind::User, FieldKind::Password]), None);
+    assert_eq!(t.submit_adjacent(), Field::Password);
+    let t = Tile::new(config(A, vec![FieldKind::User, FieldKind::Password, FieldKind::KeyPass]), None);
+    assert_eq!(t.submit_adjacent(), Field::KeyPass);
+    // After a failure the same fields are back.
+    let mut failed = Tile::new(config(A, vec![FieldKind::User, FieldKind::Password]), None);
+    failed.phase = TilePhase::Failed("AUTH_FAILED".into());
+    assert_eq!(failed.submit_adjacent(), Field::Password);
+    // The server's challenge shows only the code field.
+    let mut code = Tile::new(config(A, vec![FieldKind::User, FieldKind::Password]), None);
+    code.phase = TilePhase::NeedsCode { echo: false, text: String::new(), refused: None };
+    assert_eq!(code.submit_adjacent(), Field::Code);
+    // No input field (connected, another config runs, a config without credentials): the status line, which then
+    // says "press the arrow to disconnect" (or is the only text).
+    let active = (A.to_string(), "connected".to_string());
+    assert_eq!(Tile::new(config(A, vec![FieldKind::User]), Some(&active)).submit_adjacent(), Field::Status);
+    assert_eq!(Tile::new(config(B, vec![FieldKind::User]), Some(&active)).submit_adjacent(), Field::Status);
+    assert_eq!(Tile::new(config(A, vec![]), None).submit_adjacent(), Field::Status);
+    // Whatever it names is shown.
+    for t in [Tile::new(config(A, vec![FieldKind::Password]), None), Tile::new(config(A, vec![]), None)] {
+        assert!(t.shown(t.submit_adjacent()));
+    }
+}

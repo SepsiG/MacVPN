@@ -22,7 +22,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
     FileAttributeTagInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, OPEN_ALWAYS,
-    OPEN_EXISTING, READ_CONTROL, SYNCHRONIZE, WRITE_DAC,
+    OPEN_EXISTING, READ_CONTROL, SYNCHRONIZE, WRITE_DAC, WRITE_OWNER,
 };
 
 /// The DACL shapes MacVPN creates.
@@ -407,6 +407,32 @@ pub fn set_protection(file: &File, protection: Protection, dir: bool) -> io::Res
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             d.acl(),
+            std::ptr::null(),
+        )
+    };
+    if err != 0 { Err(io::Error::from_raw_os_error(err as i32)) } else { Ok(()) }
+}
+
+/// Opens the file or directory at `path` itself (never a reparse point's target) for an owner change:
+/// `READ_CONTROL | FILE_READ_ATTRIBUTES | WRITE_OWNER` (for [`info`] and [`set_owner`]).
+pub fn open_for_owner_change(path: &Path) -> io::Result<File> {
+    open_for_metadata(path, false, READ_CONTROL | FILE_READ_ATTRIBUTES | WRITE_OWNER)
+}
+
+/// Sets the owner of an open file or directory to `owner`; the DACL, group and SACL are not touched. The handle
+/// needs `WRITE_OWNER` ([`open_for_owner_change`]); the token must allow `owner` as an owner (one of its groups
+/// with the owner attribute, or the restore privilege), else `ERROR_INVALID_OWNER`.
+pub fn set_owner(file: &File, owner: &Sid) -> io::Result<()> {
+    // SAFETY: the handle is open (borrowed from `file`); `owner` is a valid SID alive across the call; group, DACL
+    // and SACL are not set (null).
+    let err = unsafe {
+        SetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            owner.as_psid(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
             std::ptr::null(),
         )
     };

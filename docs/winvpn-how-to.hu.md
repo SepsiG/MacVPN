@@ -352,11 +352,21 @@ Egy konfiguráció módosításához cseréld le a fájlját; visszavonásához 
 
 ## 31. VPN a Windows-bejelentkezés előtt: bekapcsolás (rendszergazdáknak)
 
-A **bejelentkezés előtti VPN** (a 2.1.17-től) egy **WinVPN bejelentkezés előtti VPN** csempét tesz a Windows bejelentkezési képernyőjére, így a felhasználók még a bejelentkezés előtt csatlakozhatnak egy OpenVPN-konfigurációhoz (például hogy a VPN-en át jelentkezzenek be egy tartományba). Alapból ki van kapcsolva. Új funkció, és eddig csak automatikus tesztekben próbáltuk ki, valódi Windows bejelentkezési képernyőn még nem: kezeld előzetesként, és először egy tesztgépen próbáld ki.
+A **bejelentkezés előtti VPN** (a 2.1.17-től) egy **WinVPN bejelentkezés előtti VPN** csempét tesz a Windows bejelentkezési képernyőjére, így a felhasználók még a bejelentkezés előtt csatlakozhatnak egy OpenVPN-konfigurációhoz (például hogy a VPN-en át jelentkezzenek be egy tartományba). Alapból ki van kapcsolva. A 2.1.18-tól valódi Windows 11-es bejelentkezési képernyőn is kipróbáltuk (OpenVPN egyszer használatos kóddal, átadás és kijelentkezés); kiosztás előtt azért próbáld ki egy tesztgépen.
 
-1. Rendszergazdai PowerShellben: `msiexec.exe /i WinVPN-<verzió>-x64.msi ADDLOCAL=ALL`. (A `PRELOGON=1` is működik, de csak első telepítésnél, vagy ha 2.1.16-os vagy régebbi verzióról frissítesz.) A későbbi frissítések megtartják.
-2. Másold az OpenVPN-konfigurációkat és az általuk hivatkozott fájlokat a `C:\ProgramData\WinVPN-Managed\prelogon\` mappába, amelyet a WinVPN szolgáltatás hoz létre, és amelyet csak a SYSTEM és a rendszergazdák olvashatnak. *Másold* őket (`Copy-Item`, csoportházirend, Intune), ne mozgasd: a mozgatott fájl megtartja a régi jogosultságait, és kimarad.
+1. Rendszergazdai PowerShellben: `msiexec.exe /i WinVPN-<verzió>-x64.msi ADDLOCAL=ALL`. (A `PRELOGON=1` is működik, de csak első telepítésnél, vagy ha 2.1.16-os vagy régebbi verzióról frissítesz.) A későbbi frissítések megtartják. A 2.1.17 utáni verziótól a telepítő ablakában is bekapcsolhatod: kattints duplán az MSI-re, majd a **Next** gombra, és a **Pre-logon VPN** oldalon pipáld be az **Install the pre-logon VPN** jelölőnégyzetet (a telepítő angol nyelvű).
+2. Másold az OpenVPN-konfigurációkat és az általuk hivatkozott fájlokat a `C:\ProgramData\WinVPN-Managed\prelogon\` mappába, amelyet a WinVPN szolgáltatás hoz létre, és amelyet csak a SYSTEM és a rendszergazdák olvashatnak. *Másold* őket (`Copy-Item` rendszergazdai PowerShellben, távoli rendszergazdai munkamenetben, csoportházirenddel, Intune-nal). A rendszergazda saját fiókjával készített másolatnak ez a fiók a tulajdonosa: a szolgáltatás ilyenkor a Rendszergazdák (Administrators) csoportot teszi meg tulajdonosnak, és naplózza (`pre-logon: Office.ovpn: owner set to Administrators (was S-1-5-21-…)`). Ne mozgasd őket: a mozgatott fájl megtartja a régi jogosultságait, és ha más is olvashatja vagy módosíthatja, kimarad.
 3. Indítsd újra a gépet. A csempe újraindítás után jelenik meg a bejelentkezési képernyőn, vagy amikor minden felhasználó kijelentkezett.
+
+**Távoli vagy csendes telepítés.** Rendszergazdaként (emelt jogú távoli PowerShell-munkamenetben, vagy SYSTEM-ként futó eszközzel, például Intune-nal vagy csoportházirendes indítási szkripttel):
+
+```powershell
+msiexec.exe /i "C:\path\WinVPN-<version>-x64.msi" ADDLOCAL=ALL /qn /norestart /l*v C:\Windows\Temp\winvpn-install.log
+Restart-Service WinVPN   # vagy várj: a szolgáltatás induláskor hozza létre a prelogon mappát
+Copy-Item 'C:\path\Office.ovpn', 'C:\path\ca.crt' 'C:\ProgramData\WinVPN-Managed\prelogon\'
+```
+
+A `prelogon` mappát a szolgáltatás az első indulásakor hozza létre, ezért a konfigurációkat csak akkor másold, ha már létezik (indítsd újra a WinVPN szolgáltatást, vagy várd meg, hogy elinduljon). A SYSTEM-ként futó eszközök (Intune, csoportházirend) másolatainak a SYSTEM a tulajdonosa, ez így rendben van. Utána indítsd újra a gépet a csempéhez.
 
 A kockázatos direktívát tartalmazó vagy nem OpenVPN-es fájl üzenet nélkül kimarad a csempéről; az ok a `C:\ProgramData\WinVPN\service.log` fájlban van (a `pre-logon:` kezdetű sorokban). Kikapcsolás: `msiexec.exe /i WinVPN-<verzió>-x64.msi REMOVE=PreLogon`. Részletek: [útmutató, 18.](winvpn-user-guide.hu.md#18-vpn-a-bejelentkezés-előtt-rendszergazdáknak)
 

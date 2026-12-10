@@ -85,7 +85,16 @@ identification-level impersonation, as for every other request.
 **The pre-logon folder** is `C:\ProgramData\WinVPN-Managed\prelogon\`.
 - The service creates it with an admin-only ACL: SYSTEM and Administrators only, no read for Users.
 - An existing folder must pass the managed trust rule, with the stricter admin-only ACL. Otherwise it is ignored and
-  logged.
+  logged, never repaired. The log names the object that fails and why: its untrusted owner (SID), the first ACE that
+  grants another SID a refused right (SID, rights, explicit or inherited), or a reparse point.
+- Each file must be owned by SYSTEM or Administrators, changeable and readable only by them. The one repair (decided
+  after the first real-hardware test): a file whose only fault is its owner (an administrator's `Copy-Item` or remote
+  session makes the administrator's own SID the owner) gets `BUILTIN\Administrators` as its owner, through the handle
+  that was checked (opened without following reparse points; refused for folders, reparse points and files with
+  several names). Its DACL is never changed; it is checked again before use and logged
+  (`pre-logon: <file>: owner set to Administrators (was <SID>)`). This happens only while the folder is listed (the
+  sign-in screen asks, or a config is started), never in the background. Other skipped files are logged with the
+  concrete reason.
 - Its files go through the same scan and import preparation as the managed folder: extensions ovpn and conf, 1 MB
   cap, referenced files trust-checked, `management` lines commented out, credential-file lines stripped. Only
   OpenVPN configs are listed.

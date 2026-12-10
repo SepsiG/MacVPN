@@ -17,8 +17,8 @@
      may change it.
      - SetINSTALLDIR pins it to <Program Files>\WinVPN in both sequences, before CostFinalize resolves the folders: an
        INSTALLDIR from the command line, from the HKCU value Tauri's template reads back, or from a dialog never
-       applies. The UI skips the folder dialog (WelcomeDlg goes straight to VerifyReadyDlg; Tauri's template uses
-       Order 2 for its own skip, these use 3, and the last true NewDialog of a control wins).
+       applies. The UI skips the folder dialog (WelcomeDlg goes straight to the pre-logon page, PreLogonDlg, below;
+       Tauri's template uses Order 2 for its own skip, these use 3, and the last true NewDialog of a control wins).
      - InstallDirAcl writes MsiLockPermissionsEx (core WiX PermissionEx; SIDs in SDDL, so a localized Windows, where
        "Administrators" has another name, applies it as well): protected (no inherited ACE, so nothing of the parent's
        "Users: modify" survives), SYSTEM and Administrators full control, Users, Authenticated Users and the two app
@@ -35,7 +35,21 @@
      the DLL, and on an upgrade leave out the rest of the app).
      Its component writes the COM class (HKLM\Software\Classes\CLSID\{...}, InprocServer32 = the DLL, Apartment) and
      the PLAP Providers key; uninstalling the feature removes both. A DLL in use by LogonUI is replaced at the next
-     restart (Windows Installer schedules it). -->
+     restart (Windows Installer schedules it).
+     The pre-logon page (PreLogonDlg): a GUI install (double-click) shows it between WelcomeDlg and VerifyReadyDlg
+     (WelcomeDlg Next and VerifyReadyDlg Back, NOT Installed, both Order 3); one checkbox, PRELOGON_UI, in WixUI's
+     standard look (WixUI_InstallDir's InstallDirDlg as the model; English, the MSI is built for en-us only).
+     - Its Next sets the feature with the AddLocal / Remove control events (PRELOGON_UI="1" / NOT PRELOGON_UI, before
+       the NewDialog): the Level condition above is evaluated at CostFinalize, before any dialog, so a property set in
+       a dialog would not change it; the events do, and they also override MigrateFeatureStates on an upgrade.
+     - The checkbox starts as the feature's request state: SetPRELOGON_UI (UI sequence only, after
+       MigrateFeatureStates, which runs after CostFinalize, so &PreLogon is valid) ticks it when &PreLogon=3, that is
+       with PRELOGON=1 or ADDLOCAL=ALL on the command line and on an upgrade over a version that has it installed.
+     - Silent installs (/qn, /passive, the in-app updater) never run the UI sequence: they behave as without the page.
+     - No maintenance mode: WixUI_InstallDir sets ARPNOMODIFY (its MaintenanceTypeDlg's Change button stays disabled,
+       and Settings → Apps offers no Modify), so the page is only reachable in a first install or an upgrade; changing
+       it later is the command line's (ADDLOCAL=ALL, REMOVE=PreLogon) or a newer MSI's.
+     scripts/build-msi.sh checks the dialog, the checkbox, the control events and the setter's sequence. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <DirectoryRef Id="INSTALLDIR">
@@ -73,9 +87,34 @@
       </Component>
     </DirectoryRef>
     <SetProperty Id="INSTALLDIR" Value="[ProgramFiles64Folder]WinVPN\" Before="CostFinalize" Sequence="both" />
+    <SetProperty Id="PRELOGON_UI" Value="1" After="MigrateFeatureStates" Sequence="ui">&amp;PreLogon=3</SetProperty>
     <UI>
-      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3">1</Publish>
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="3">NOT Installed</Publish>
+      <Dialog Id="PreLogonDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="AddLocal" Value="PreLogon" Order="1">PRELOGON_UI="1"</Publish>
+          <Publish Event="Remove" Value="PreLogon" Order="2">NOT PRELOGON_UI</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="3">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="WelcomeDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Connect a VPN on the Windows sign-in screen, before anyone signs in." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Pre-logon VPN" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="PreLogonText" Type="Text" X="20" Y="60" Width="330" Height="50" NoPrefix="yes"
+                 Text="Adds a WinVPN tile to the Windows sign-in screen. It shows only the OpenVPN configs an administrator puts in C:\ProgramData\WinVPN-Managed\prelogon, and appears after a restart. Leave it off if you don't need it." />
+        <Control Id="PreLogonCheckBox" Type="CheckBox" X="20" Y="120" Width="330" Height="18" Property="PRELOGON_UI" CheckBoxValue="1"
+                 Text="Install the pre-logon VPN" />
+      </Dialog>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="PreLogonDlg" Order="3">1</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="PreLogonDlg" Order="3">NOT Installed</Publish>
     </UI>
     <ComponentGroup Id="WinVPNServiceComponents">
       <ComponentRef Id="WinVPNServiceExe" />

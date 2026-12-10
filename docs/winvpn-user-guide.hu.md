@@ -15,7 +15,7 @@ A WinVPN a [MacVPN](user-guide.hu.md) windowsos változata: a tálca értesíté
 - **Nyelvválasztás** (2.1.3): a **Beállítások → Nyelv** pontban **Rendszer szerint**, **English** vagy **Magyar** választható, azonnal, újraindítás nélkül. Lásd a fenti, nyelvről szóló megjegyzést.
 - **Kapcsolatonkénti DNS-beállítások** (2.1.15): az OpenVPN-, WireGuard- és SSTP-kapcsolatoknak van egy **DNS** részük **Automatikus (ajánlott)**, **Teljes**, **Célzott** és **Szigorú** móddal, saját DNS-szerverekkel és tartományokkal. Lásd [5.6](#56-dns-kapcsolat-közben).
 - **Felügyelt konfigurációk** (2.1.17): a rendszergazdák a `C:\ProgramData\WinVPN-Managed\` mappán át osztanak ki konfigurációkat; ezek egy csak olvasható **Felügyelt** mappában jelennek meg. Lásd [17.](#17-felügyelt-konfigurációk-rendszergazdáknak)
-- **VPN a Windows-bejelentkezés előtt** (2.1.17, választható, alapból kikapcsolva, előzetes): egy **WinVPN bejelentkezés előtti VPN** csempe a Windows bejelentkezési képernyőjén. Lásd [18.](#18-vpn-a-bejelentkezés-előtt-rendszergazdáknak)
+- **VPN a Windows-bejelentkezés előtt** (2.1.17, választható, alapból kikapcsolva; a 2.1.18-ban valódi bejelentkezési képernyőn is kipróbálva): egy **WinVPN bejelentkezés előtti VPN** csempe a Windows bejelentkezési képernyőjén. Lásd [18.](#18-vpn-a-bejelentkezés-előtt-rendszergazdáknak)
 - **Újra-bejelentkezés, ha a szerver lezárja a munkamenetet** (2.1.14): egy értesítés (**A szerver befejezte a munkamenetet. Kattints az újra-bejelentkezéshez.**) kattintásra újra csatlakozik. Lásd [7.12](#712-az-értesítések-okai).
 - **A kódbekérő és a hitelesítőadat-ablak megkapja a billentyűzetet**, amint letelt az egymásodperces beviteli zár (2.1.5). Lásd [5.2](#52-többfaktoros-hitelesítés-mfa).
 - **A már látott hiba eltűnik** (2.1.13): a sikertelen vagy megszakadt kapcsolat egyszerűen kikapcsoltként látszik, miután megnyitottad és újra bezártad a popovert; az értesítés és a napló megőrzi az okot.
@@ -83,7 +83,7 @@ A WinVPN MSI-telepítőként érkezik, processzortípusonként egy:
 - `WinVPN-x.y.z-x64.msi` Intel és AMD processzorhoz (a legtöbb számítógéphez),
 - `WinVPN-x.y.z-arm64.msi` ARM processzorhoz (például Snapdragon; elkészül és ellenőrizzük, de ARM-hardveren még nem teszteltük).
 
-**Rendszergazda** telepíti: kattints duplán az MSI-re, és erősítsd meg a rendszergazdai kérdést. A WinVPN a számítógép minden felhasználója számára a `C:\Program Files\WinVPN` mappába települ: `WinVPN.exe` (az alkalmazás), `WinVPNService.exe` (a WinVPN szolgáltatás, lásd [1.3](#13-a-winvpn-szolgáltatás)), `wireguard.dll` (a WireGuard aláírt meghajtókönyvtára) és `THIRD-PARTY-NOTICES.txt` (a mellékelt összetevők licencei), a Start menüben pedig megjelenik a **WinVPN** bejegyzés. A választható bejelentkezés előtti VPN a `WinVPNPLAP.dll` fájlt is hozzáteszi; ez csak akkor települ, ha egy rendszergazda kéri (lásd [18.1](#181-bekapcsolás)). A mappa nem változtatható: a WinVPN szolgáltatás teljes jogokkal fut belőle, ezért csak rendszergazda módosíthatja, és más mappából a szolgáltatás nem indul el. Újabb WinVPN fölé régebbi nem telepíthető (előbb el kell távolítani); ugyanaz a verzió újratelepíthető. A WinVPN ablakai a Microsoft Edge WebView2 Runtime-ot használják, amely a Windows 11-en már megvan; ha hiányzik, a telepítő letölti (ehhez internetkapcsolat kell).
+**Rendszergazda** telepíti: kattints duplán az MSI-re, és erősítsd meg a rendszergazdai kérdést. A WinVPN a számítógép minden felhasználója számára a `C:\Program Files\WinVPN` mappába települ: `WinVPN.exe` (az alkalmazás), `WinVPNService.exe` (a WinVPN szolgáltatás, lásd [1.3](#13-a-winvpn-szolgáltatás)), `wireguard.dll` (a WireGuard aláírt meghajtókönyvtára) és `THIRD-PARTY-NOTICES.txt` (a mellékelt összetevők licencei), a Start menüben pedig megjelenik a **WinVPN** bejegyzés. A választható bejelentkezés előtti VPN a `WinVPNPLAP.dll` fájlt is hozzáteszi; ez csak akkor települ, ha egy rendszergazda kéri (lásd [18.1](#181-bekapcsolás); a 2.1.17 utáni verziótól a telepítő ablakában erre egy **Pre-logon VPN** oldal is van, alapból üres jelölőnégyzettel). A mappa nem változtatható: a WinVPN szolgáltatás teljes jogokkal fut belőle, ezért csak rendszergazda módosíthatja, és más mappából a szolgáltatás nem indul el. Újabb WinVPN fölé régebbi nem telepíthető (előbb el kell távolítani); ugyanaz a verzió újratelepíthető. A WinVPN ablakai a Microsoft Edge WebView2 Runtime-ot használják, amely a Windows 11-en már megvan; ha hiányzik, a telepítő letölti (ehhez internetkapcsolat kell).
 
 Ugyanannak a telepítőnek az ismételt futtatása javítja a telepítést; második példányt sosem telepít. Egy régebbi WinVPN (az 1.5.0-s előzetes is) fölé telepített újabb MSI frissíti azt, és megtartja az adataidat (lásd [8.1](#81-frissítés-az-15-ös-előzetesről)).
 
@@ -1203,7 +1203,7 @@ A felügyelt kapcsolatok a csapatkatalógus-feliratkozásokhoz hasonlóan beker�
 
 A **bejelentkezés előtti VPN-nel** a felhasználó már a Windows bejelentkezési képernyőjén csatlakozhat egy VPN-hez, mielőtt belépne a Windowsba. Olyan gépekhez való, amelyeknek a bejelentkezéshez kell a céges hálózat: ha egy tartományi fiók jelszava megváltozott, ha valaki először jelentkezik be egy új gépen, vagy ha a csoportházirendnek és a bejelentkezési szkripteknek el kell érniük a tartományvezérlőket. A konfigurációkat a rendszergazda teszi egy olyan mappába, amelyet csak rendszergazdák olvashatnak; a felhasználók nem adhatnak hozzá és nem módosíthatnak semmit. Csak OpenVPN-konfiguráció használható.
 
-> **Új a 2.1.17-ben, előzetes.** A bejelentkezés előtti VPN-t eddig csak automatikus tesztekben próbáltuk ki, valódi Windows bejelentkezési képernyőn még nem. Kiosztás előtt próbáld ki egy tesztgépen.
+> **Új a 2.1.17-ben.** A bejelentkezés előtti VPN-t a 2.1.18-hoz valódi Windows 11-es bejelentkezési képernyőn is kipróbáltuk (OpenVPN egyszer használatos kóddal, rossz kód, Mégse, átadás, bontás és kijelentkezés). Kiosztás előtt próbáld ki egy tesztgépen.
 
 ### 18.1 Bekapcsolás
 
@@ -1212,6 +1212,8 @@ A bejelentkezés előtti VPN az MSI választható része, alapból ki van kapcso
 ```powershell
 msiexec.exe /i WinVPN-<verzió>-x64.msi ADDLOCAL=ALL
 ```
+
+**A telepítő ablakával** (a 2.1.17 utáni verziótól): kattints duplán az MSI-re, majd a **Next** gombra, és a **Pre-logon VPN** oldalon pipáld be az **Install the pre-logon VPN** jelölőnégyzetet (a telepítő angol nyelvű). Frissítésnél a jelölőnégyzet a mostani állapotot mutatja (be van pipálva, ha a bejelentkezés előtti VPN telepítve van): ha nem nyúlsz hozzá, megmarad; a pipa kivételével eltávolítod, bepipálva hozzáadod. Az alábbi parancssori kapcsolók változatlanok; a csendes telepítés (`/qn`) és a WinVPN saját frissítései ezt az oldalt soha nem mutatják.
 
 A `PRELOGON=1` is bekapcsolja, de csak első telepítésnél, vagy ha a WinVPN 2.1.16-os vagy régebbi verziójáról frissítesz (ezekben még nincs bejelentkezés előtti VPN). Ha a telepített WinVPN-ben már választható a bejelentkezés előtti VPN, és ki maradt kapcsolva, a frissítés `PRELOGON=1`-gyel is kikapcsolva hagyja: használd az `ADDLOCAL=ALL`-t.
 
@@ -1230,9 +1232,17 @@ icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /inheritance:r /grant:r "*S-1-
 icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /setowner "*S-1-5-18"
 ```
 
-Meglévő mappát a szolgáltatás soha nem javít ki. Ha a mappa nem valódi mappa (hanem szimbolikus hivatkozás vagy csatlakozási pont), ha nem a SYSTEM vagy az Administrators a tulajdonosa, vagy ha más is olvashatja vagy módosíthatja, a szolgáltatás az egész mappát figyelmen kívül hagyja, a naplójába ezt írja: **the pre-logon folder has unsafe permissions; pre-logon configs are ignored**, a csempén pedig csak ennyi áll: **A bejelentkezés előtti mappa jogosultságai nem biztonságosak**.
+Meglévő mappát a szolgáltatás soha nem javít ki. Ha a mappa nem valódi mappa (hanem szimbolikus hivatkozás vagy csatlakozási pont), ha nem a SYSTEM vagy az Administrators a tulajdonosa, vagy ha más is olvashatja vagy módosíthatja, a szolgáltatás az egész mappát figyelmen kívül hagyja, a csempén pedig csak ennyi áll: **A bejelentkezés előtti mappa jogosultságai nem biztonságosak**. A szolgáltatás naplója megmondja, melyik objektummal mi a baj: nem megbízható a tulajdonosa, vagy egy bejegyzés (ACE) másnak is jogot ad (az SID, a jogok, és hogy a bejegyzés közvetlen vagy örökölt), vagy újraelemzési pont (reparse point). Az SID-ek szövegként szerepelnek (az `S-1-5-32-545` a `BUILTIN\Users`; a sajátodat a `whoami /user` mutatja). Ha például a Fájlkezelőben megnyitod a mappát, és a „Jelenleg nincs engedélye a mappa elérésére” kérdésre a **Folytatás** gombot nyomod, a Windows a *saját* fiókodnak teljes jogot adó közvetlen bejegyzést tesz a mappára, és a napló ezt írja:
 
-**Minden fájlt külön is ellenőriz.** A mappába *áthelyezett* fájl (`Move-Item`, vagy áthúzás a Fájlkezelőben ugyanazon a meghajtón) megtartja a korábbi helyének jogait, például egy felhasználó Letöltések mappájáét. Mivel minden fiók átléphet olyan mappákon, amelyeket nem olvashat, egy ilyen fájl a teljes elérési útjával megnyitható lenne. Ezért a szolgáltatás **kihagy minden fájlt, amelyet a SYSTEM-en és az Administrators csoporton kívül más is olvashat**, vagy amelynek egy felhasználó a tulajdonosa; a mappa többi konfigurációja ettől még megjelenik. Inkább *másold* a fájlokat a mappába (`Copy-Item`, csoportházirend, Intune): a másolat a mappa jogait kapja. Egy áthelyezett fájl javítása:
+```text
+the pre-logon folder has unsafe permissions (C:\ProgramData\WinVPN-Managed\prelogon: an explicit ACE grants S-1-5-21-…-1001 FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_DELETE_CHILD|DELETE|WRITE_DAC|WRITE_OWNER); pre-logon configs are ignored
+```
+
+Töröld ezt a bejegyzést (a naplóban szereplő SID-del), majd indítsd újra a szolgáltatást, vagy jelentkezz ki: `icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /remove:g "*S-1-5-21-…-1001"`. A mappában rendszergazdai PowerShellben dolgozz, ne a Fájlkezelőben.
+
+**Minden fájlt külön is ellenőriz.** A mappába *áthelyezett* fájl (`Move-Item`, vagy áthúzás a Fájlkezelőben ugyanazon a meghajtón) megtartja a korábbi helyének jogait, például egy felhasználó Letöltések mappájáét. Mivel minden fiók átléphet olyan mappákon, amelyeket nem olvashat, egy ilyen fájl a teljes elérési útjával megnyitható lenne. Ezért a szolgáltatás **kihagy minden fájlt, amelyet a SYSTEM-en és az Administrators csoporton kívül más is olvashat vagy módosíthat**; a mappa többi konfigurációja ettől még megjelenik. Inkább *másold* a fájlokat a mappába (`Copy-Item`, csoportházirend, Intune): a másolat a mappa jogait kapja.
+
+A rendszergazda által készített másolatnak (`Copy-Item` rendszergazdai PowerShellben, vagy távoli rendszergazdai munkamenetben) a rendszergazda saját fiókja a tulajdonosa. Ha a fájllal csak ez a baj, a szolgáltatás az **Administrators** csoportot teszi meg tulajdonosnak (csak a tulajdonost: a jogokhoz nem nyúl), újra ellenőrzi a fájlt, és felkínálja. A naplóba egy sort ír róla, például `pre-logon: Office.ovpn: owner set to Administrators (was S-1-5-21-…-500)`. A más okból kihagyott fájl `pre-logon:` sora megnevezi a konkrét okot, például `pre-logon: Home.ovpn: Kihagyva: nem csak rendszergazda módosíthatja (C:\ProgramData\WinVPN-Managed\prelogon\Home.ovpn: an inherited ACE grants S-1-5-21-…-1001 FILE_WRITE_DATA|…)`. Egy áthelyezett fájl javítása:
 
 ```powershell
 icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /reset
@@ -1251,11 +1261,11 @@ A `prelogon` foglalt név a `WinVPN-Managed` mappában: soha nem lesz egy felhas
 
 A nem használható fájl **üzenet nélkül kimarad a csempéről**. Az ok a szolgáltatás naplójába kerül (`C:\ProgramData\WinVPN\service.log`), `pre-logon:` kezdetű sorként, a bejelentkezési képernyő nyelvén, például `pre-logon: Home.conf: A bejelentkezési képernyőn csak OpenVPN-configok használhatók` vagy `pre-logon: Office.ovpn: A bejelentkezési képernyőn nem engedélyezett: script-security`. Ha egyetlen konfiguráció sem használható, csempe sincs.
 
-Minden konfiguráció egy csempe, a fájl kiterjesztés nélküli nevével (`Office.ovpn` → „Office”). A csempe csak azt kérdezi, ami a konfigurációhoz kell: a felhasználónevet és a jelszót (`auth-user-pass`), a privát kulcs jelszavát (titkosított kulcsnál), és egy **Egyszer használatos kód** mezőt, ha a konfigurációban `static-challenge` sor van (a kihívás szövege a nyíl fölött látszik).
+Minden konfiguráció egy csempe, a fájl kiterjesztés nélküli nevével (`Office.ovpn` → „Office”). A csempe csak azt kérdezi, ami a konfigurációhoz kell: a felhasználónevet és a jelszót (`auth-user-pass`), a privát kulcs jelszavát (titkosított kulcsnál), és egy **Egyszer használatos kód** mezőt, ha a konfigurációban `static-challenge` sor van (a kihívás szövege a mezők fölött látszik, a nyíl a kódmező mellett van).
 
 ### 18.4 Használat
 
-1. A bejelentkezési képernyőn kattints a **Hálózati bejelentkezés** gombra (jobbra lent; angol Windowson **Network sign-in**, a magyar felirat eltérhet, ezt még nem ellenőriztük; a Windows akkor mutatja, ha bejelentkezés előtti hozzáférés-szolgáltató van telepítve).
+1. A bejelentkezési képernyőn kattints a **Hálózati bejelentkezés** gombra (jobbra lent; angol Windowson **Network sign-in**, a magyar felirat eltérhet, ezt még nem ellenőriztük; a Windows akkor mutatja, ha bejelentkezés előtti hozzáférés-szolgáltató van telepítve). Az első valódi gépes próbán, magyar Windowson, a csempe a bejelentkezési képernyő hálózati bejelentkezés gombja alatt volt.
 2. Válaszd ki a konfiguráció csempéjét, töltsd ki a mezőket, és nyomd meg a nyilat. A csempén **Csatlakozás…** áll.
 3. Ha a szerver csatlakozás közben kódot kér (dinamikus kihívás, MFA), megjelenik egy **Egyszer használatos kód** mező a szerver szövegével. Írd be a kódot, és nyomd meg újra a nyilat. Ha a kódot nem fogadja el, a mező megmarad, és a csempe megmondja, miért.
 4. **Csatlakozva. Most már bejelentkezhetsz a Windowsba.** A Windows visszatér a bejelentkezési csempékhez: jelentkezz be a szokásos módon.

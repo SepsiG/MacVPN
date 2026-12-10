@@ -2,12 +2,17 @@
 //! start. Only SYSTEM and Administrators can read or change it. The service creates it at start with
 //! [`Protection::Admins`], and only below a managed folder that is in order ([`managed_dir`]); an existing folder
 //! must be a real directory owned by SYSTEM or Administrators that nobody else can change or read. One that is not
-//! is never repaired: the service logs it and the sign-in screen says "unsafe permissions".
+//! is never repaired: the service logs which object fails and why (the owner's SID, or the ACE: its SID, its
+//! rights, explicit or inherited) and the sign-in screen says "unsafe permissions".
 //!
 //! Every file is checked on its own too: a file moved into the folder keeps its own DACL, and every account has
 //! "Bypass traverse checking", so a file whose DACL lets users read it could be opened by its full path although
 //! the folder is admin-only. Such a file (and a referenced file of that kind) is skipped like an untrusted one, and
-//! the service logs why.
+//! the service logs why. The one repair: a file whose only fault is its owner (an administrator's `Copy-Item`
+//! makes the administrator's own SID the owner) gets `BUILTIN\Administrators` as its owner, through the handle
+//! that was checked (`acl_check::set_owner_to_administrators`; its DACL is never changed), is logged and checked
+//! again. It runs only while the folder is listed (the sign-in screen asks, or a config is started), never in the
+//! background.
 
 use super::managed_dir;
 use super::service_log::ServiceLog;
@@ -17,9 +22,11 @@ use crate::windows::prelogon::{self, PrelogonList};
 use crate::windows::service::{Caller, PrelogonSource};
 use macvpn_core::fsx::without_verbatim_disk;
 use macvpn_core::managed::scan::{FolderState, scan};
-use macvpn_winsys::acl_check;
+use macvpn_winsys::acl_check::{self, FileCheck, Refusal, Why};
 use macvpn_winsys::file::{self, Protection};
 use macvpn_winsys::sid::Sid;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
@@ -30,14 +37,14 @@ pub const FOLDER: &str = "prelogon";
 const LOCAL_SYSTEM: &str = "S-1-5-18";
 
 /// What [`ensure_at`] found or did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// The folder was missing and is now created with [`Protection::Admins`].
     Created,
     /// The folder existed and is in order.
     InOrder,
-    /// It exists but is not in order; left as it is.
-    Unsafe,
+    /// It exists but is not in order (the object that fails and why); left as it is.
+    Unsafe(String),
     /// The managed folder is missing or not in order: nothing was created below it.
     NoManagedFolder,
 }
@@ -47,8 +54,8 @@ pub fn log_line(result: &io::Result<State>) -> Option<String> {
     match result {
         Ok(State::Created) => Some("pre-logon folder created".to_string()),
         Ok(State::InOrder | State::NoManagedFolder) => None,
-        Ok(State::Unsafe) => {
-            Some("the pre-logon folder has unsafe permissions; pre-logon configs are ignored".to_string())
+        Ok(State::Unsafe(why)) => {
+            Some(format!("the pre-logon folder has unsafe permissions ({why}); pre-logon configs are ignored"))
         }
         Err(e) => Some(format!("the pre-logon folder cannot be checked or created ({:?})", e.kind())),
     }
@@ -75,31 +82,106 @@ pub fn ensure_at(root: &Path, owners: &[Sid]) -> io::Result<State> {
         Err(e) => return Err(e),
         Ok(_) => false,
     };
-    Ok(match (in_order(root, &dir, owners)?, created) {
-        (true, true) => State::Created,
-        (true, false) => State::InOrder,
-        (false, _) => State::Unsafe,
+    Ok(match (folder_problem(root, &dir, owners)?, created) {
+        (None, true) => State::Created,
+        (None, false) => State::InOrder,
+        (Some(why), _) => State::Unsafe(why),
     })
 }
 
-/// A real directory owned by one of `owners`, admin-only from the managed root down, readable by nobody else.
-fn in_order(root: &Path, dir: &Path, owners: &[Sid]) -> io::Result<bool> {
+/// Why the folder is not in order (`None`: it is): it must be a real directory owned by one of `owners`,
+/// admin-only from the managed root down, readable by nobody else. The reason names the object that fails.
+fn folder_problem(root: &Path, dir: &Path, owners: &[Sid]) -> io::Result<Option<String>> {
     let f = file::open_metadata(dir, false)?;
     let info = file::info(&f)?;
-    if info.reparse_tag.is_some() || info.attributes & FILE_ATTRIBUTE_DIRECTORY == 0 || !owners.contains(&info.owner) {
-        return Ok(false);
+    let why = if let Some(tag) = info.reparse_tag {
+        Some(Why::ReparsePoint(tag))
+    } else if info.attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        Some(Why::NotAFolder)
+    } else if !owners.contains(&info.owner) {
+        Some(Why::Owner(info.owner))
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        return Ok(Some(Refusal { path: dir.to_path_buf(), why }.to_string()));
     }
     drop(f);
-    Ok(acl_check::is_admin_only_below_trusting(root, dir, owners)? && !acl_check::readable_by_others(dir, owners)?)
+    let refusal = match acl_check::admin_only_below_refusal(root, dir, owners)? {
+        Some(r) => Some(r),
+        None => acl_check::readable_refusal(dir, owners)?,
+    };
+    Ok(refusal.map(|r| r.to_string()))
 }
 
-/// The trust rule for the folder itself and for every file read from it (a config or a file it references):
-/// `path` lies in `dir` (or is `dir`), its owner and every DACL from `dir` down let only the trusted SIDs and
-/// `owners` change it (`is_admin_only_below_trusting` checks each owner too), and nobody else can read `path`
-/// itself. `path` may be the importer's canonical form (`\\?\C:\…`).
-fn admin_only_file(dir: &Path, path: &Path, owners: &[Sid]) -> io::Result<bool> {
-    let path = without_verbatim_disk(path);
-    Ok(acl_check::is_admin_only_below_trusting(dir, &path, owners)? && !acl_check::readable_by_others(&path, owners)?)
+/// The service's line for a file whose owner it set to Administrators.
+fn owner_set_line(name: &str, was: &Sid) -> String {
+    format!("pre-logon: {name}: owner set to Administrators (was {was})")
+}
+
+/// The trust rule for the folder itself and for every file read from it (a config or a file it references), for
+/// one listing: `path` lies in `dir` (or is `dir`), every DACL from `dir` down lets only the trusted SIDs and
+/// `owners` change it, its owner is trusted (the folder: one of `owners`, checked before; a file: SYSTEM,
+/// Administrators or one of `file_owners`), and nobody else can read `path` itself. A file whose only fault is its
+/// owner gets Administrators as its owner and is checked again. Why a path was refused is kept for the log.
+struct FileRule<'a> {
+    dir: &'a Path,
+    owners: &'a [Sid],
+    file_owners: &'a [Sid],
+    log: &'a ServiceLog,
+    /// File name → why it was refused (for the log; the scan's own reason is generic).
+    refused: RefCell<BTreeMap<String, String>>,
+}
+
+impl FileRule<'_> {
+    /// Whether `path` (maybe the importer's canonical form, `\\?\C:\…`) may be read.
+    fn check(&self, path: &Path) -> bool {
+        let path = without_verbatim_disk(path);
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        // The folder itself (the scan checks it first) has the folder's owners; it is never repaired.
+        let folder = path == self.dir;
+        let owners = if folder { self.owners } else { self.file_owners };
+        let why = match acl_check::check_file_below(self.dir, &path, self.owners, owners) {
+            Ok(FileCheck::Trusted) => return true,
+            Ok(FileCheck::OwnerOnly(owner)) if !folder => match self.normalize(&path, &name) {
+                Ok(true) => return true,
+                Ok(false) => return false,
+                Err(e) => format!("untrusted owner {owner}; the owner cannot be set to Administrators ({e})"),
+            },
+            Ok(FileCheck::OwnerOnly(owner)) => format!("untrusted owner {owner}"),
+            Ok(FileCheck::Refused(r)) => r.to_string(),
+            Err(e) => format!("cannot be checked ({e})"),
+        };
+        self.refused.borrow_mut().insert(name, why);
+        false
+    }
+
+    /// Sets the owner of `path` to Administrators, logs it and checks the file again (`Ok(false)`: still refused,
+    /// the reason kept).
+    fn normalize(&self, path: &Path, name: &str) -> io::Result<bool> {
+        let was = acl_check::set_owner_to_administrators(self.dir, path, self.owners, self.file_owners)?;
+        self.log.line(&owner_set_line(name, &was));
+        let why = match acl_check::check_file_below(self.dir, path, self.owners, self.file_owners)? {
+            FileCheck::Trusted => return Ok(true),
+            FileCheck::OwnerOnly(owner) => format!("untrusted owner {owner}"),
+            FileCheck::Refused(r) => r.to_string(),
+        };
+        self.refused.borrow_mut().insert(name.to_string(), why);
+        Ok(false)
+    }
+
+    /// `skipped` with the reasons kept: added to a file's line, or a line of its own (a referenced file).
+    fn explain(self, skipped: &mut Vec<String>) {
+        for (name, why) in self.refused.into_inner() {
+            let prefix = format!("{name}: ");
+            match skipped.iter_mut().find(|line| line.starts_with(&prefix)) {
+                Some(line) => {
+                    line.push_str(&format!(" ({why})"));
+                }
+                None => skipped.push(format!("{prefix}not trusted: {why}")),
+            }
+        }
+    }
 }
 
 /// Who may send the pre-logon requests.
@@ -113,7 +195,10 @@ enum CallerRule {
 /// The real [`PrelogonSource`]: the folder read with the managed scan under the trust rule.
 pub struct FolderSource {
     dir: PathBuf,
+    /// The folder's accepted owners, also trusted to change the folder and its files.
     owners: Vec<Sid>,
+    /// The accepted owners of a file (besides SYSTEM and Administrators).
+    file_owners: Vec<Sid>,
     caller: CallerRule,
     log: ServiceLog,
 }
@@ -124,6 +209,7 @@ impl FolderSource {
         Ok(FolderSource {
             dir: managed_dir::root()?.join(FOLDER),
             owners: vec![Sid::local_system(), Sid::builtin_administrators()],
+            file_owners: vec![Sid::local_system(), Sid::builtin_administrators()],
             caller: CallerRule::LocalSystem,
             log,
         })
@@ -135,7 +221,8 @@ impl FolderSource {
         FolderSource {
             dir: dir.to_path_buf(),
             caller: CallerRule::Sid(me.to_string()),
-            owners: vec![me],
+            owners: vec![me.clone()],
+            file_owners: vec![me],
             log: ServiceLog::none(),
         }
     }
@@ -156,17 +243,33 @@ impl PrelogonSource for FolderSource {
             configs: Vec::new(),
         };
         let root = self.dir.parent().unwrap_or(&self.dir);
-        match in_order(root, &self.dir, &self.owners) {
+        let why = match folder_problem(root, &self.dir, &self.owners) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return empty(None),
-            Ok(true) => {}
-            _ => return empty(Some(tr("The pre-logon folder has unsafe permissions", &[]))),
+            Ok(None) => None,
+            Ok(Some(why)) => Some(format!("the folder has unsafe permissions: {why}")),
+            Err(e) => Some(format!("the folder cannot be checked ({e})")),
+        };
+        if let Some(why) = why {
+            return PrelogonList {
+                skipped: vec![why],
+                ..empty(Some(tr("The pre-logon folder has unsafe permissions", &[])))
+            };
         }
-        let trusted = |p: &Path| admin_only_file(&self.dir, p, &self.owners);
+        let rule = FileRule {
+            dir: &self.dir,
+            owners: &self.owners,
+            file_owners: &self.file_owners,
+            log: &self.log,
+            refused: RefCell::default(),
+        };
+        let trusted = |p: &Path| Ok(rule.check(p));
         let found = scan(&self.dir, "", &trusted, &|_| true);
         if found.state == FolderState::Absent {
             return empty(None);
         }
-        prelogon::prepare(found, &|p| trusted(p).unwrap_or(false))
+        let mut list = prelogon::prepare(found, &|p| rule.check(p));
+        rule.explain(&mut list.skipped);
+        list
     }
 
     fn log(&self, line: &str) {
@@ -289,10 +392,13 @@ mod tests {
         let t = TestRoot::new(Protection::Private);
         file::create_dir(&t.dir(), Some(Protection::Shared)).unwrap();
         std::fs::write(t.dir().join("Office.ovpn"), CONFIG).unwrap();
-        assert_eq!(ensure_at(&t.root, &[me()]).unwrap(), State::Unsafe);
+        // The log names the object and the ACE: `Shared` grants BUILTIN\Users read with an explicit ACE.
+        let why = format!("{}: an explicit ACE grants S-1-5-32-545 FILE_READ_DATA", t.dir().display());
+        assert_eq!(ensure_at(&t.root, &[me()]).unwrap(), State::Unsafe(why.clone()));
         let list = FolderSource::console(&t.dir(), me()).list();
         assert_eq!(list.folder_problem.as_deref(), Some("The pre-logon folder has unsafe permissions"));
         assert!(list.configs.is_empty());
+        assert_eq!(list.skipped, [format!("the folder has unsafe permissions: {why}")]);
     }
 
     #[test]
@@ -323,8 +429,12 @@ mod tests {
         assert_eq!(list.folder_problem, None);
         let names: Vec<&str> = list.configs.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Office"], "{:?}", list.skipped);
-        assert!(list.skipped.iter().any(|s| s.starts_with("Moved.ovpn: ")), "{:?}", list.skipped);
-        assert!(list.skipped.iter().any(|s| s.starts_with("Refers.ovpn: ")), "{:?}", list.skipped);
+        // The log names each file's reason: the ACE and the SID.
+        let read = "an explicit ACE grants S-1-5-32-545 FILE_READ_DATA";
+        let line = |name: &str| list.skipped.iter().find(|s| s.starts_with(&format!("{name}: "))).cloned();
+        assert!(line("Moved.ovpn").is_some_and(|l| l.contains(&format!("Moved.ovpn: {read}"))), "{:?}", list.skipped);
+        assert!(line("Refers.ovpn").is_some(), "{:?}", list.skipped);
+        assert!(line("shared.crt").is_some_and(|l| l.contains(&format!("shared.crt: {read}"))), "{:?}", list.skipped);
     }
 
     #[test]
@@ -352,11 +462,64 @@ mod tests {
         assert!(!service.is_prelogon_caller(&Caller { sid: me().to_string(), session: Some(1) }));
     }
 
+    /// An administrator's `Copy-Item` makes a file owned by the administrator's own SID: when nothing else is wrong
+    /// the service sets its owner to Administrators, says so in the log, then checks it again. The test's user may
+    /// write (it is in `owners`, as the folder's owner) but is not an accepted file owner (`file_owners` empty),
+    /// like an administrator's SID for the service. Only an elevated process may make Administrators the owner
+    /// (CI); as a standard user (the test VM) the file stays skipped with the reason.
+    #[test]
+    fn a_file_whose_only_fault_is_its_owner_gets_administrators_as_its_owner() {
+        let t = TestRoot::new(Protection::Private);
+        file::create_dir(&t.dir(), Some(Protection::Private)).unwrap();
+        let mut f = file::create_new_owned(&t.dir().join("Copied.ovpn"), Protection::Private, &me()).unwrap();
+        std::io::Write::write_all(&mut f, CONFIG.as_bytes()).unwrap();
+        drop(f);
+        drop(file::create_new_owned(&t.dir().join("Moved.ovpn"), Protection::Private, &me()).unwrap());
+        grant_users_read(&t.dir().join("Moved.ovpn"));
+        let log_path = t.base.join("service.log");
+        let source = FolderSource {
+            file_owners: Vec::new(),
+            log: ServiceLog::open(log_path.clone(), Protection::Private),
+            ..FolderSource::console(&t.dir(), me())
+        };
+        let list = source.list();
+        let owner = file::info(&file::open_metadata(&t.dir().join("Copied.ovpn"), false).unwrap()).unwrap().owner;
+        let names: Vec<&str> = list.configs.iter().map(|c| c.name.as_str()).collect();
+        // A reader's file is never given another owner.
+        let moved = file::info(&file::open_metadata(&t.dir().join("Moved.ovpn"), false).unwrap()).unwrap().owner;
+        assert_eq!(moved, me());
+        assert!(list.skipped.iter().any(|s| s.starts_with("Moved.ovpn: ")), "{:?}", list.skipped);
+        let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+        if macvpn_winsys::sid::this_process_is_elevated() {
+            assert_eq!(names, ["Copied"], "{:?}", list.skipped);
+            assert_eq!(owner, Sid::builtin_administrators());
+            assert!(log.contains(&owner_set_line("Copied.ovpn", &me())), "{log}");
+        } else {
+            assert_eq!(names, Vec::<&str>::new());
+            assert_eq!(owner, me());
+            let line = list.skipped.iter().find(|s| s.starts_with("Copied.ovpn: ")).unwrap();
+            assert!(line.contains(&format!("untrusted owner {}", me())) && line.contains("1307"), "{line}");
+            assert!(!log.contains("owner set"), "{log}");
+        }
+    }
+
+    #[test]
+    fn the_owner_change_is_one_log_line_with_the_old_owner() {
+        let was = Sid::parse("S-1-5-21-1-2-3-1001").unwrap();
+        assert_eq!(
+            owner_set_line("Office.ovpn", &was),
+            "pre-logon: Office.ovpn: owner set to Administrators (was S-1-5-21-1-2-3-1001)"
+        );
+    }
+
     #[test]
     fn the_log_says_one_line_for_an_unsafe_folder_and_nothing_when_in_order() {
+        let why = r"C:\ProgramData\WinVPN-Managed\prelogon: an explicit ACE grants S-1-5-21-1-2-3-1001 WRITE_DAC";
         assert_eq!(
-            log_line(&Ok(State::Unsafe)).as_deref(),
-            Some("the pre-logon folder has unsafe permissions; pre-logon configs are ignored")
+            log_line(&Ok(State::Unsafe(why.into()))).as_deref(),
+            Some(
+                format!("the pre-logon folder has unsafe permissions ({why}); pre-logon configs are ignored").as_str()
+            )
         );
         assert_eq!(log_line(&Ok(State::InOrder)), None);
         assert_eq!(log_line(&Ok(State::NoManagedFolder)), None);

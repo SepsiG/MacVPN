@@ -15,7 +15,7 @@ WinVPN is the Windows version of [MacVPN](user-guide.en.md): an app in the notif
 - **Language setting** (2.1.3): **Settings → Language** chooses **Match System**, **English** or **Magyar**, at once, without a restart. See the Language note above.
 - **DNS settings per connection** (2.1.15): OpenVPN, WireGuard and SSTP connections have a **DNS** section with the modes **Automatic (recommended)**, **Full**, **Targeted** and **Strict**, and your own DNS servers and domains. See [5.6](#56-dns-while-connected).
 - **Managed configs** (2.1.17): administrators deliver configs through `C:\ProgramData\WinVPN-Managed\`; they appear in a read-only **Managed** folder. See [17](#17-managed-configs-for-administrators).
-- **VPN before Windows sign-in** (2.1.17, optional, off by default, a preview): a **WinVPN pre-logon VPN** tile on the Windows sign-in screen. See [18](#18-pre-logon-vpn-for-administrators).
+- **VPN before Windows sign-in** (2.1.17, optional, off by default; tried on a real sign-in screen in 2.1.18): a **WinVPN pre-logon VPN** tile on the Windows sign-in screen. See [18](#18-pre-logon-vpn-for-administrators).
 - **Sign in again when the server ends the session** (2.1.14): a notification, **The server ended the session. Click to sign in again.**, connects again on a click. See [7.12](#712-the-reasons-in-notifications).
 - **The code and credential windows take the keyboard** once their one-second input lock is over (2.1.5). See [5.2](#52-multi-factor-authentication-mfa).
 - **A seen error goes away** (2.1.13): a failed or dropped connection shows as plain off once you have opened the popover and closed it again; the notification and the log keep the reason.
@@ -83,7 +83,7 @@ WinVPN comes as an MSI installer, one per processor type:
 - `WinVPN-x.y.z-x64.msi` for Intel and AMD processors (most PCs),
 - `WinVPN-x.y.z-arm64.msi` for ARM processors (for example Snapdragon; built and checked, but not yet tested on ARM hardware).
 
-An **administrator** installs it: double-click the MSI and confirm the administrator prompt. WinVPN is installed for every user of the PC into `C:\Program Files\WinVPN`: `WinVPN.exe` (the app), `WinVPNService.exe` (the WinVPN Service, see [1.3](#13-the-winvpn-service)), `wireguard.dll` (WireGuard's signed driver library) and `THIRD-PARTY-NOTICES.txt` (the licences of the components it ships), with a **WinVPN** entry in the Start menu. The optional pre-logon VPN adds `WinVPNPLAP.dll`; it is installed only when an administrator asks for it (see [18.1](#181-turning-it-on)). The folder cannot be changed: the WinVPN Service runs from it with full rights, so only administrators may change it, and the service does not start from any other folder. An older WinVPN cannot be installed over a newer one (uninstall first); the same version can be installed again. WinVPN's windows use the Microsoft Edge WebView2 Runtime, which Windows 11 already has; if it is missing, the installer downloads it (this needs an internet connection).
+An **administrator** installs it: double-click the MSI and confirm the administrator prompt. WinVPN is installed for every user of the PC into `C:\Program Files\WinVPN`: `WinVPN.exe` (the app), `WinVPNService.exe` (the WinVPN Service, see [1.3](#13-the-winvpn-service)), `wireguard.dll` (WireGuard's signed driver library) and `THIRD-PARTY-NOTICES.txt` (the licences of the components it ships), with a **WinVPN** entry in the Start menu. The optional pre-logon VPN adds `WinVPNPLAP.dll`; it is installed only when an administrator asks for it (see [18.1](#181-turning-it-on); from the version after 2.1.17 the installer window has a **Pre-logon VPN** page for it, left unticked by default). The folder cannot be changed: the WinVPN Service runs from it with full rights, so only administrators may change it, and the service does not start from any other folder. An older WinVPN cannot be installed over a newer one (uninstall first); the same version can be installed again. WinVPN's windows use the Microsoft Edge WebView2 Runtime, which Windows 11 already has; if it is missing, the installer downloads it (this needs an internet connection).
 
 Running the same installer again repairs the installation; it never installs a second copy. A newer MSI installed over an older WinVPN (also over the 1.5.0 preview) updates it and keeps your data (see [8.1](#81-upgrading-from-the-15-preview)).
 
@@ -1203,7 +1203,7 @@ The managed connections are part of a backup like a team catalog subscription. A
 
 With the **pre-logon VPN** a user can connect a VPN on the Windows sign-in screen, before signing in to Windows. It is meant for PCs that need the company network to sign in: a domain account whose password changed, the first sign-in on a new PC, or Group Policy and logon scripts that must reach the domain controllers. An administrator puts the configs into a folder only administrators can read; users cannot add or change them. Only OpenVPN configs can be used.
 
-> **New in 2.1.17, a preview.** The pre-logon VPN has so far been checked only in automated tests, not yet on a real Windows sign-in screen. Try it on a test PC before you roll it out.
+> **New in 2.1.17.** The pre-logon VPN was first tried on a real Windows 11 sign-in screen for 2.1.18 (OpenVPN with a one-time code, a wrong code, Cancel, hand-over, disconnect and sign-out). Try it on a test PC before you roll it out.
 
 ### 18.1 Turning it on
 
@@ -1212,6 +1212,8 @@ The pre-logon VPN is an optional part of the MSI and is off by default. Turn it 
 ```powershell
 msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL
 ```
+
+**With the installer window** (from the version after 2.1.17): double-click the MSI, click **Next**, and on the **Pre-logon VPN** page tick **Install the pre-logon VPN**. On an update the box shows the current choice (ticked when the pre-logon VPN is installed): leave it as it is to keep it, untick it to remove the pre-logon VPN, tick it to add it. The command-line options below stay as they are; a silent install (`/qn`) and WinVPN's own updates never show the page.
 
 `PRELOGON=1` turns it on as well, but only at a first install, or when updating from WinVPN 2.1.16 or older (versions without the pre-logon VPN). When the installed WinVPN already has the pre-logon VPN as an option and it was left off, an update keeps it off even with `PRELOGON=1`: use `ADDLOCAL=ALL`.
 
@@ -1230,9 +1232,17 @@ icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /inheritance:r /grant:r "*S-1-
 icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /setowner "*S-1-5-18"
 ```
 
-The service never repairs an existing folder. If it is not a real folder (a link or a junction), not owned by SYSTEM or Administrators, or anyone else can read or change it, the service ignores the whole folder, writes **the pre-logon folder has unsafe permissions; pre-logon configs are ignored** to its log, and the tile shows only **The pre-logon folder has unsafe permissions**.
+The service never repairs an existing folder. If it is not a real folder (a link or a junction), not owned by SYSTEM or Administrators, or anyone else can read or change it, the service ignores the whole folder and the tile shows only **The pre-logon folder has unsafe permissions**. The service's log says which object fails and why: its untrusted owner, or the ACE that grants rights to someone else (the SID, the rights, and whether the ACE is explicit or inherited), or a reparse point. SIDs are written as strings (`S-1-5-32-545` is `BUILTIN\Users`; `whoami /user` shows your own). For example, opening the folder in File Explorer and answering **Continue** to "You don't have permission to access this folder" adds an explicit full-control ACE for *your own* account to the folder, and the log then says:
 
-**Every file is checked on its own, too.** A file *moved* into the folder (`Move-Item`, or dragging it in File Explorer on the same drive) keeps the permissions it had where it came from, for example a user's Downloads folder. Since every account may pass through folders it cannot read, such a file could be opened by its full path, so the service **skips any file that someone other than SYSTEM and Administrators can read**, or that a user owns; the folder's other configs are still offered. *Copy* the files into the folder instead (`Copy-Item`, Group Policy, Intune): a copy takes the folder's permissions. To repair a moved file:
+```text
+the pre-logon folder has unsafe permissions (C:\ProgramData\WinVPN-Managed\prelogon: an explicit ACE grants S-1-5-21-…-1001 FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_DELETE_CHILD|DELETE|WRITE_DAC|WRITE_OWNER); pre-logon configs are ignored
+```
+
+Remove that ACE (with the SID from the log) and restart the service or sign out: `icacls.exe C:\ProgramData\WinVPN-Managed\prelogon /remove:g "*S-1-5-21-…-1001"`. Use an administrator PowerShell, not File Explorer, to work in the folder.
+
+**Every file is checked on its own, too.** A file *moved* into the folder (`Move-Item`, or dragging it in File Explorer on the same drive) keeps the permissions it had where it came from, for example a user's Downloads folder. Since every account may pass through folders it cannot read, such a file could be opened by its full path, so the service **skips any file that someone other than SYSTEM and Administrators can read or change**; the folder's other configs are still offered. *Copy* the files into the folder instead (`Copy-Item`, Group Policy, Intune): a copy takes the folder's permissions.
+
+A copy made by an administrator (`Copy-Item` in an elevated PowerShell, or a remote administrator session) is owned by that administrator's own account. When that is the file's only fault, the service makes **Administrators** its owner (only the owner: the permissions are not touched), checks the file again and offers it. The log has one line for it, for example `pre-logon: Office.ovpn: owner set to Administrators (was S-1-5-21-…-500)`. A file skipped for anything else gets a `pre-logon:` line with the concrete reason, for example `pre-logon: Home.ovpn: Ignored: users other than administrators can change it (C:\ProgramData\WinVPN-Managed\prelogon\Home.ovpn: an inherited ACE grants S-1-5-21-…-1001 FILE_WRITE_DATA|…)`. To repair a moved file:
 
 ```powershell
 icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /reset
@@ -1251,11 +1261,11 @@ icacls.exe C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn /setowner "*S-1-5-
 
 A file that cannot be used is **left out of the tile without a message there**. The reason goes to the service's log, `C:\ProgramData\WinVPN\service.log`, as a line starting with `pre-logon:`, in the sign-in screen's language, for example `pre-logon: Home.conf: Only OpenVPN configs can be used on the sign-in screen` or `pre-logon: Office.ovpn: Not allowed on the sign-in screen: script-security`. If no config can be used, there is no tile at all.
 
-Each config is one tile, named after its file without the extension (`Office.ovpn` → "Office"). The tile asks only for what the config needs: the user name and the password (`auth-user-pass`), the private key's password (an encrypted key), and a **One-time code** when the config has a `static-challenge` line (the challenge's text is shown above the arrow).
+Each config is one tile, named after its file without the extension (`Office.ovpn` → "Office"). The tile asks only for what the config needs: the user name and the password (`auth-user-pass`), the private key's password (an encrypted key), and a **One-time code** when the config has a `static-challenge` line (the challenge's text is shown above the fields, and the arrow sits next to the code field).
 
 ### 18.4 Using it
 
-1. On the sign-in screen, click the **Network sign-in** button (bottom right; Windows shows it when a pre-logon access provider is installed).
+1. On the sign-in screen, click the **Network sign-in** button (bottom right; Windows shows it when a pre-logon access provider is installed). The first test on a real PC, with a Hungarian Windows, found the tile under this network sign-in button.
 2. Choose the config's tile, fill in the fields and press the arrow. The tile says **Connecting…**.
 3. If the server asks for a code during the connection (a dynamic challenge, MFA), a **One-time code** field appears with the server's text. Type the code and press the arrow again. A code that is not accepted keeps the field and says why.
 4. **Connected. You can sign in to Windows now.** Windows returns to the sign-in tiles: sign in as usual.

@@ -612,6 +612,10 @@ the admin guide is section 18 of the WinVPN user guide.
   over 2.1.16 and older only: the Upgrade row's migrate-features bit (513) makes MigrateFeatureStates keep an
   installed version's state, Absent too, over the condition; kept on upgrades the same way), 64-bit component `WinVPNPLAPDll` with the COM class (`InprocServer32` = the DLL, Apartment) and the
   `PLAP Providers` key, fixed CLSID `{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}`; see [The WinVPN MSIs](#the-winvpn-msis).
+  A GUI install shows the page `PreLogonDlg` between WelcomeDlg and VerifyReadyDlg (after 2.1.17): its checkbox
+  `PRELOGON_UI` sets the feature with the `AddLocal` / `Remove` control events (a Level condition is evaluated before
+  any dialog), pre-ticked by `SetPRELOGON_UI` (UI sequence only, after MigrateFeatureStates) when `&PreLogon=3`; no
+  maintenance-mode Change (WixUI_InstallDir sets `ARPNOMODIFY`); build-msi.sh's `prelogon-dialog` gate checks it.
 - **Tests**: pure tests on every OS (`helper/tests/service_prelogon.rs`, `plap/tests/{texts,wire,tile}.rs`,
   `app-core/tests/prelogon_row.rs`, Vitest); `crates/helper/tests/prelogon_console.rs` (VM, console with the
   `--prelogon-dir` test seam, debug builds only); `crates/plap/tests/com_host.rs` (VM: loads the DLL in-process and

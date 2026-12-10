@@ -1,7 +1,8 @@
 //! `service.log`: the service's own events, one line each (`<ISO 8601 UTC> <text>`), rotated to `service.log.1`
 //! above 1 MiB. Only fixed texts, error kinds, counts, IDs and SIDs are logged (never a request's bytes, a config's
 //! content or a secret), plus the pre-logon lines (`pre-logon: …`): the names of the files in the admin-only
-//! pre-logon folder, its config names and the importer's reasons for leaving a file out. The log is admin-only
+//! pre-logon folder, its config names, the importer's reasons for leaving a file out and the trust check's reasons
+//! (the path that fails, its owner's or an ACE's SID and rights) and owner changes. The log is admin-only
 //! (SYSTEM and Administrators), like that folder. A line is cut at 512 bytes and its control characters become
 //! spaces. The file is created with the data directory's protection and never through a reparse point; a file of
 //! another shape is not written to.

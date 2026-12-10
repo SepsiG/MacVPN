@@ -8,8 +8,8 @@
 # service exe and wireguard.dll are gated before and after `tauri build`, and the app gate's debug markers (the
 # updater's --test-install-msi). Security review part 2: the template's install-folder pin, dialog skip and SDDL (P2-M2), and
 # the MSI table gates (--check-msi-rows: Upgrade and LaunchCondition for P2-L2, MsiLockPermissionsEx, the sequences
-# and WelcomeDlg's NewDialog for P2-M2) on good and bad rows; the custom-action pin of the embedded WebView2
-# bootstrapper and its signature gate (P2-L1).
+# and WelcomeDlg's NewDialog for P2-M2; the pre-logon page) on good and bad rows; the custom-action pin of the
+# embedded WebView2 bootstrapper and its signature gate (P2-L1).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SCRIPT="$PWD/scripts/build-msi.sh"
@@ -114,14 +114,15 @@ check "  with the argument service" has "$t" 'Arguments="service" Vital="yes"'
 check "  controlled on install and uninstall" has "$t" 'Start="install" Stop="both" Remove="uninstall" Wait="yes"'
 check "  each placeholder once" test "$(grep -c '@SERVICE_EXE@' "$TEMPLATE"):$(grep -c '@WIREGUARD_DLL@' "$TEMPLATE"):$(grep -c '@PLAP_DLL@' "$TEMPLATE")" = 1:1:1
 check "  four fixed component GUIDs" test "$(grep -cE 'Guid="\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}"' "$TEMPLATE")" = 4
-no_custom_action() { ! perl -0pe 's/<!--.*?-->//gs' "$1" | grep -qiE 'CustomAction|ProgramData|CommonAppData|RemoveFolder|util:'; }
-check "  no custom action element, no ProgramData (outside comments)" no_custom_action "$TEMPLATE"
+# The pre-logon page's text names the ProgramData folder: a dialog text only (Text="..." of a Text control).
+no_custom_action() { ! perl -0pe 's/<!--.*?-->//gs; s/<Control Id="\w+" Type="Text"[^>]*>//gs' "$1" | grep -qiE 'CustomAction|ProgramData|CommonAppData|RemoveFolder|util:'; }
+check "  no custom action element, no ProgramData (outside comments and dialog texts)" no_custom_action "$TEMPLATE"
 # The install folder (security review part 2, P2-M2): pinned to Program Files in both sequences, the folder dialog
 # skipped, an explicit protected ACL by SID (MsiLockPermissionsEx), never the name-based LockPermissions.
 uncommented="$(perl -0pe 's/<!--.*?-->//gs' "$TEMPLATE")"
 check "  INSTALLDIR is pinned to Program Files before CostFinalize, in both sequences" has "$uncommented" \
   '<SetProperty Id="INSTALLDIR" Value="[ProgramFiles64Folder]WinVPN\" Before="CostFinalize" Sequence="both" />'
-check "  the only SetProperty" test "$(grep -c '<SetProperty' <<<"$uncommented")" = 1
+check "  two SetProperty: the pin and the pre-logon page's checkbox" test "$(grep -c '<SetProperty' <<<"$uncommented")" = 2
 # The pre-logon provider (pre-logon plan, Task 17): its own feature, off unless asked for, the COM class and the
 # PLAP key in its component, which only that feature installs.
 check "  the PreLogon feature is off unless asked for" has "$uncommented" '<Feature Id="PreLogon" Title="Pre-logon VPN"'
@@ -134,10 +135,18 @@ check "  the server is the installed DLL" has "$uncommented" '<RegistryValue Typ
 check "  only the PreLogon feature installs it" test "$(grep -c '<ComponentRef Id="WinVPNPLAPDll" />' <<<"$uncommented")" = 1
 check "  inside the PreLogon feature" \
   perl -0ne 'exit(/<Feature Id="PreLogon"[^>]*>\s*<ComponentRef Id="WinVPNPLAPDll" \/>/ ? 0 : 1)' <<<"$uncommented"
-check "  WelcomeDlg skips the folder dialog" has "$uncommented" \
-  '<Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3">1</Publish>'
-check "  VerifyReadyDlg goes back to WelcomeDlg" has "$uncommented" \
-  '<Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="3">NOT Installed</Publish>'
+check "  WelcomeDlg skips the folder dialog, to the pre-logon page" has "$uncommented" \
+  '<Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="PreLogonDlg" Order="3">1</Publish>'
+check "  VerifyReadyDlg goes back to the pre-logon page" has "$uncommented" \
+  '<Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="PreLogonDlg" Order="3">NOT Installed</Publish>'
+# The pre-logon page (PreLogonDlg): a checkbox bound to PRELOGON_UI, which sets the PreLogon feature through the
+# AddLocal and Remove control events (the feature's Level condition is evaluated before any dialog), pre-ticked
+# from the feature's request state after MigrateFeatureStates, in the UI sequence only.
+check "  the pre-logon page is a dialog" has "$uncommented" '<Dialog Id="PreLogonDlg" Width="370" Height="270"'
+check "  its checkbox sets PRELOGON_UI to 1" \
+  perl -0ne 'exit(/<Control Id="PreLogonCheckBox" Type="CheckBox"[^>]*\sProperty="PRELOGON_UI" CheckBoxValue="1"/ ? 0 : 1)' <<<"$uncommented"
+check "  pre-ticked from the feature's request state, in the UI sequence only" has "$uncommented" \
+  '<SetProperty Id="PRELOGON_UI" Value="1" After="MigrateFeatureStates" Sequence="ui">&amp;PreLogon=3</SetProperty>'
 sddl_line="$(grep -E '^INSTALLDIR_SDDL=' "$SCRIPT" || true)"
 eval "$sddl_line"
 check "  the folder's ACL is build-msi.sh's SDDL" has "$uncommented" "Sddl=\"${INSTALLDIR_SDDL:-none}\""
@@ -192,10 +201,53 @@ check "  with a condition fails" gate_fails "${seq/SetINSTALLDIR\\t998\\t/SetINS
 check "  missing fails" gate_fails "${seq/SetINSTALLDIR\\t998\\t\\n/}" sequence
 check "  FindRelatedProducts after LaunchConditions fails" gate_fails "${seq/FindRelatedProducts\\t25/FindRelatedProducts\\t101}" sequence
 # The folder dialog (P2-M2): WelcomeDlg's Next ends in VerifyReadyDlg (the last true NewDialog wins).
-welcome="InstallDirDlg\tNOT Installed\t1\nVerifyReadyDlg\tInstalled AND PATCH\t1\nInstallDirDlg\t1\t2\nVerifyReadyDlg\t1\t3\n"
-check "dialog gate: WelcomeDlg straight to VerifyReadyDlg passes" gate_ok "$welcome" welcome
-check "  the folder dialog last fails" gate_fails "InstallDirDlg\t1\t2\nVerifyReadyDlg\t1\t3\nInstallDirDlg\t1\t4\n" welcome
-check "  a condition on the skip fails" gate_fails "InstallDirDlg\t1\t2\nVerifyReadyDlg\tNOT Installed\t3\n" welcome
+welcome="InstallDirDlg\tNOT Installed\t1\nVerifyReadyDlg\tInstalled AND PATCH\t1\nInstallDirDlg\t1\t2\nPreLogonDlg\t1\t3\n"
+check "dialog gate: WelcomeDlg straight to the pre-logon page passes" gate_ok "$welcome" welcome
+check "  the folder dialog last fails" gate_fails "InstallDirDlg\t1\t2\nPreLogonDlg\t1\t3\nInstallDirDlg\t1\t4\n" welcome
+check "  a condition on the skip fails" gate_fails "InstallDirDlg\t1\t2\nPreLogonDlg\tNOT Installed\t3\n" welcome
+check "  straight to VerifyReadyDlg (no pre-logon page) fails" gate_fails "InstallDirDlg\t1\t2\nVerifyReadyDlg\t1\t3\n" welcome
+check "  a second row at the last Ordering fails" gate_fails "InstallDirDlg\t1\t3\nPreLogonDlg\t1\t3\n" welcome
+# The pre-logon page (--check-msi-rows prelogon-dialog): one file of tagged rows, as the build writes it from six
+# queries: dialog (Dialog, Control_First, Control_Default, Control_Cancel), control (PreLogonDlg's Control, Type,
+# Property), checkbox (CheckBox: Property, Value), event (ControlEvent of PreLogonDlg and of VerifyReadyDlg's Back:
+# Dialog_, Control_, Event, Argument, Condition, Ordering), uiseq (InstallUISequence: Action, Sequence, Condition),
+# execseq (InstallExecuteSequence: Action).
+pl_dialog='dialog\tPreLogonDlg\tNext\tNext\tCancel\n'
+pl_control='control\tNext\tPushButton\t\ncontrol\tBack\tPushButton\t\ncontrol\tCancel\tPushButton\t\ncontrol\tPreLogonCheckBox\tCheckBox\tPRELOGON_UI\n'
+pl_checkbox='checkbox\tPRELOGON_UI\t1\n'
+pl_event='event\tPreLogonDlg\tNext\tAddLocal\tPreLogon\tPRELOGON_UI="1"\t1\nevent\tPreLogonDlg\tNext\tRemove\tPreLogon\tNOT PRELOGON_UI\t2\nevent\tPreLogonDlg\tNext\tNewDialog\tVerifyReadyDlg\t1\t3\nevent\tPreLogonDlg\tBack\tNewDialog\tWelcomeDlg\t1\t1\nevent\tPreLogonDlg\tCancel\tSpawnDialog\tCancelDlg\t1\t1\nevent\tVerifyReadyDlg\tBack\tNewDialog\tInstallDirDlg\tNOT Installed\t1\nevent\tVerifyReadyDlg\tBack\tNewDialog\tMaintenanceTypeDlg\tInstalled AND NOT PATCH\t2\nevent\tVerifyReadyDlg\tBack\tNewDialog\tPreLogonDlg\tNOT Installed\t3\n'
+pl_uiseq='uiseq\tCostFinalize\t1000\t\nuiseq\tMigrateFeatureStates\t1200\t\nuiseq\tSetPRELOGON_UI\t1201\t&PreLogon=3\nuiseq\tWelcomeDlg\t1297\tNOT Installed OR PATCH\n'
+pl_execseq='execseq\tCostFinalize\nexecseq\tMigrateFeatureStates\nexecseq\tSetINSTALLDIR\n'
+pl_good="$pl_dialog$pl_control$pl_checkbox$pl_event$pl_uiseq$pl_execseq"
+check "pre-logon page gate: the page passes" gate_ok "$pl_good" prelogon-dialog
+check "  in another row order" gate_ok "$pl_execseq$pl_uiseq$pl_event$pl_checkbox$pl_control$pl_dialog" prelogon-dialog
+# A variant of the good rows: the first OLD replaced by NEW (literal text; fails when OLD is not there).
+swap() { [[ "$pl_good" == *"$1"* ]] || { echo "swap: '$1' is not in the rows" >&2; return 1; }; printf '%s' "${pl_good%%"$1"*}$2${pl_good#*"$1"}"; }
+check "  no PreLogonDlg fails" gate_fails "$(swap "$pl_dialog" '')" prelogon-dialog
+check "  no default button fails" gate_fails "$(swap 'Next\tNext\tCancel' 'Next\t\tCancel')" prelogon-dialog
+check "  no cancel button fails" gate_fails "$(swap 'Next\tNext\tCancel' 'Next\tNext\t')" prelogon-dialog
+check "  the checkbox bound to another property fails" gate_fails "$(swap 'CheckBox\tPRELOGON_UI' 'CheckBox\tPRELOGON')" prelogon-dialog
+check "  no checkbox control fails" gate_fails "$(swap 'control\tPreLogonCheckBox\tCheckBox\tPRELOGON_UI\n' '')" prelogon-dialog
+check "  another checkbox value fails" gate_fails "$(swap "$pl_checkbox" 'checkbox\tPRELOGON_UI\tyes\n')" prelogon-dialog
+check "  no CheckBox row fails" gate_fails "$(swap "$pl_checkbox" '')" prelogon-dialog
+check "  no AddLocal fails" gate_fails "$(swap 'AddLocal' 'DoAction')" prelogon-dialog
+check "  an unconditional AddLocal fails" gate_fails "$(swap 'PRELOGON_UI="1"\t1' '1\t1')" prelogon-dialog
+check "  AddLocal of another feature fails" gate_fails "$(swap 'AddLocal\tPreLogon' 'AddLocal\tALL')" prelogon-dialog
+check "  no Remove fails" gate_fails "$(swap '\tRemove\t' '\tReset\t')" prelogon-dialog
+check "  a Remove with another condition fails" gate_fails "$(swap 'NOT PRELOGON_UI' '1')" prelogon-dialog
+check "  AddLocal after the NewDialog fails" gate_fails "$(swap 'PRELOGON_UI="1"\t1' 'PRELOGON_UI="1"\t4')" prelogon-dialog
+check "  Next not to VerifyReadyDlg fails" gate_fails "$(swap 'NewDialog\tVerifyReadyDlg\t1\t3' 'NewDialog\tInstallDirDlg\t1\t3')" prelogon-dialog
+check "  a later NewDialog on Next fails" gate_fails "${pl_good}event\tPreLogonDlg\tNext\tNewDialog\tInstallDirDlg\t1\t4\n" prelogon-dialog
+check "  Back not to WelcomeDlg fails" gate_fails "$(swap 'NewDialog\tWelcomeDlg' 'NewDialog\tInstallDirDlg')" prelogon-dialog
+check "  VerifyReadyDlg back to another dialog last fails" gate_fails "${pl_good}event\tVerifyReadyDlg\tBack\tNewDialog\tWelcomeDlg\tNOT Installed\t4\n" prelogon-dialog
+check "  VerifyReadyDlg back without the page fails" gate_fails "$(swap '\tPreLogonDlg\tNOT Installed\t3' '\tWelcomeDlg\tNOT Installed\t3')" prelogon-dialog
+check "  no SetPRELOGON_UI fails" gate_fails "$(swap 'uiseq\tSetPRELOGON_UI\t1201\t&PreLogon=3\n' '')" prelogon-dialog
+check "  SetPRELOGON_UI before MigrateFeatureStates fails" gate_fails "$(swap 'SetPRELOGON_UI\t1201' 'SetPRELOGON_UI\t1199')" prelogon-dialog
+check "  SetPRELOGON_UI after WelcomeDlg fails" gate_fails "$(swap 'SetPRELOGON_UI\t1201' 'SetPRELOGON_UI\t1298')" prelogon-dialog
+check "  SetPRELOGON_UI with another condition fails" gate_fails "$(swap '&PreLogon=3' 'PRELOGON="1"')" prelogon-dialog
+check "  no MigrateFeatureStates in the UI sequence fails" gate_fails "$(swap 'uiseq\tMigrateFeatureStates\t1200\t\n' '')" prelogon-dialog
+check "  SetPRELOGON_UI in the execute sequence fails" gate_fails "${pl_good}execseq\tSetPRELOGON_UI\n" prelogon-dialog
+check "  an unknown tag fails" gate_fails "${pl_good}other\tx\n" prelogon-dialog
 # The pre-logon DLL's component (Directory_, KeyPath, Attributes): INSTALLDIR, its own file the key path, and 64-bit
 # (bit 256, msidbComponentAttributes64bit: its COM class and PLAP key go into the 64-bit registry view LogonUI reads).
 check "plap component gate: INSTALLDIR, its key path, 64-bit passes" gate_ok 'INSTALLDIR\tWinVPNPLAPDll\t256\n' plap-component
@@ -224,7 +276,7 @@ check "  a name that only ends in it is another file" \
 check "an unknown table check fails" gate_fails '' other
 
 # The build runs them all on the MSI.
-for what in upgrade launch lock sequence welcome plap-component plap-file; do
+for what in upgrade launch lock sequence welcome prelogon-dialog plap-component plap-file; do
   check "  the build runs the $what gate" grep -qE "check_msi_rows $what " "$SCRIPT"
 done
 check "  LockPermissions must stay empty" grep -qF "'LockPermissions'" "$SCRIPT"
@@ -232,6 +284,7 @@ check "  LockPermissions must stay empty" grep -qF "'LockPermissions'" "$SCRIPT"
 check "the custom actions include the embedded bootstrapper" grep -qF 'InvokeBootstrapper 1026 MicrosoftEdgeWebview2Setup.exe' "$SCRIPT"
 check "  and never the downloading one" test "$(grep -c 'DownloadAndInvokeBootstrapper 1058' "$SCRIPT")" = 0
 check "  and the pin of INSTALLDIR" grep -qF 'SetINSTALLDIR 51 INSTALLDIR' "$SCRIPT"
+check "  and the pre-logon page's checkbox setter" grep -qF 'SetPRELOGON_UI 51 PRELOGON_UI' "$SCRIPT"
 # shellcheck disable=SC2016 # the script's text, not an expansion
 check "  its Authenticode signer is checked" grep -qF 'gate_webview2_bootstrapper "$DARK/Binary/MicrosoftEdgeWebview2Setup.exe"' "$SCRIPT"
 

@@ -243,6 +243,17 @@ impl Tile {
         [Field::User, Field::Password, Field::KeyPass, Field::Code].into_iter().find(|f| self.shown(*f))
     }
 
+    /// The field the submit arrow sits next to (`GetSubmitButtonValue`, `SetFieldSubmitButton`): the last input
+    /// field shown (the code when there is one, else the password or the key password), or the status line when
+    /// no input field is shown (connected, another config runs, a config without credentials). Never a hidden
+    /// field: LogonUI would not show the arrow.
+    pub fn submit_adjacent(&self) -> Field {
+        [Field::Code, Field::KeyPass, Field::Password, Field::User]
+            .into_iter()
+            .find(|f| self.shown(*f))
+            .unwrap_or(Field::Status)
+    }
+
     /// LogonUI may leave the tiles (`GetSerialization` answers "finished").
     pub fn finished(&self) -> bool {
         self.phase == TilePhase::Connected

@@ -19,8 +19,9 @@
 #      action fails the install with error 1939, the service sets its own recovery) and no custom action beyond
 #      the pinned list
 #   3b. the install folder (security review part 2, P2-M2): SetINSTALLDIR pins it to <Program Files>\WinVPN before
-#      CostFinalize in both sequences, WelcomeDlg's Next skips the folder dialog, MsiLockPermissionsEx gives it
-#      exactly INSTALLDIR_SDDL (protected, admins only can change it), LockPermissions is empty; no downgrade (P2-L2:
+#      CostFinalize in both sequences, WelcomeDlg's Next skips the folder dialog (to the pre-logon page, 3c),
+#      MsiLockPermissionsEx gives it exactly INSTALLDIR_SDDL (protected, admins only can change it), LockPermissions
+#      is empty; no downgrade (P2-L2:
 #      the Upgrade rows of allowDowngrades false, same version still upgraded, and the launch condition); the WebView2
 #      bootstrapper embedded (P2-L1: InvokeBootstrapper from the Binary table, signed by Microsoft Corporation)
 #   3c. the pre-logon provider (pre-logon plan, Task 17): macvpn-plap's release WinVPNPLAP.dll, next to the service in
@@ -30,6 +31,9 @@
 #      PE machine, exactly the two COM exports (the export table), no debug-only code (the test pipe switch), exactly
 #      the pinned DLL imports. The MSI's Feature, Condition and FeatureComponents rows, the DLL's component (64-bit)
 #      and its four registry rows (the COM class and the PLAP Providers key) are checked row for row
+#      The pre-logon page of a GUI install (PreLogonDlg: its checkbox PRELOGON_UI sets the feature with AddLocal /
+#      Remove, pre-ticked by SetPRELOGON_UI from the feature's request state in the UI sequence only) is checked row
+#      for row too (the prelogon-dialog gate)
 #   4. the MSI: renamed to the update asset name; its tables read without installing (scripts/msi-query.ps1):
 #      ProductVersion, the fixed UpgradeCode, the Start-menu shortcut carrying the AppUserModelID local.winvpn (the
 #      toasts need it), the file associations (.ovpn, .sstp and .macvpncatalog as default, .conf only under "Open
@@ -135,7 +139,17 @@ INSTALLDIR_SDDL='D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;O
 #   sequence   a sequence table (Action, Sequence, Condition): SetINSTALLDIR unconditional and before CostFinalize
 #              (which resolves the folders); FindRelatedProducts before LaunchConditions
 #   welcome    ControlEvent of WelcomeDlg's Next, NewDialog (Argument, Condition, Ordering): the last one, alone at
-#              its Ordering, is VerifyReadyDlg with the condition 1 (no folder dialog)
+#              its Ordering, is PreLogonDlg with the condition 1 (no folder dialog; the pre-logon page instead)
+#   prelogon-dialog  the pre-logon page, rows tagged by their query (first field): dialog (Dialog, Control_First,
+#              Control_Default, Control_Cancel), control (PreLogonDlg's Control, Type, Property), checkbox (CheckBox:
+#              Property, Value), event (ControlEvent of PreLogonDlg and of VerifyReadyDlg's Back: Dialog_, Control_,
+#              Event, Argument, Condition, Ordering), uiseq (InstallUISequence: Action, Sequence, Condition), execseq
+#              (InstallExecuteSequence: Action). PreLogonDlg exists with Next as its default and Cancel as its cancel
+#              button; its checkbox PreLogonCheckBox sets PRELOGON_UI to 1; its Next sets the PreLogon feature (AddLocal
+#              when PRELOGON_UI="1", Remove when NOT PRELOGON_UI, both before its last NewDialog, VerifyReadyDlg); its
+#              Back ends in WelcomeDlg; VerifyReadyDlg's Back ends in PreLogonDlg for NOT Installed. SetPRELOGON_UI
+#              (the checkbox pre-ticked when &PreLogon=3, the feature's request state) runs in the UI sequence after
+#              MigrateFeatureStates (an upgrade's migrated state) and before WelcomeDlg, never in the execute sequence
 #   plap-component  the WinVPNPLAPDll Component row (Directory_, KeyPath, Attributes): INSTALLDIR, the DLL its key
 #              path, bit 256 (msidbComponentAttributes64bit) set: its COM class and PLAP Providers key are written into
 #              the 64-bit registry view, the one LogonUI reads (on x64 and arm64 alike)
@@ -181,10 +195,46 @@ check_msi_rows() { # WHAT, ROWS-FILE, [ARGS]
     welcome)
       got="$(LC_ALL=C sort -t$'\t' -k3,3n <<<"$text")"
       # The last row by Ordering, and no other row at its Ordering.
-      [ "$(tail -n 1 <<<"$got" | cut -f1,2)" = "$(printf 'VerifyReadyDlg\t1')" ] \
+      [ "$(tail -n 1 <<<"$got" | cut -f1,2)" = "$(printf 'PreLogonDlg\t1')" ] \
         && [ "$(cut -f3 <<<"$got" | grep -cx "$(tail -n 1 <<<"$got" | cut -f3)")" = 1 ] \
-        || die "WelcomeDlg's Next does not end in VerifyReadyDlg: $(tr '\t\n' ' ;' <<<"$text") (the folder dialog must not be offered)"
-      echo "  WelcomeDlg Next: VerifyReadyDlg (no folder dialog)"
+        || die "WelcomeDlg's Next does not end in PreLogonDlg: $(tr '\t\n' ' ;' <<<"$text") (the folder dialog must not be offered, the pre-logon page must)"
+      echo "  WelcomeDlg Next: PreLogonDlg (no folder dialog)"
+      ;;
+    prelogon-dialog)
+      got="$(awk -F'\t' '
+        function last(key, arg, cond, ord) { # the last NewDialog of a control, and how many share its Ordering
+          if (!(key in max) || ord + 0 > max[key] + 0) { max[key] = ord; at[key] = arg "\t" cond; n[key] = 1 }
+          else if (ord + 0 == max[key] + 0) n[key]++
+        }
+        $1 == "dialog" && $2 == "PreLogonDlg" { dialogs++; if ($3 != "" && $4 == "Next" && $5 == "Cancel") dialog_ok = 1; next }
+        $1 == "dialog" { next }
+        $1 == "control" { if ($2 == "PreLogonCheckBox" && $3 == "CheckBox" && $4 == "PRELOGON_UI") box++
+          if ($3 == "PushButton" && ($2 == "Next" || $2 == "Back" || $2 == "Cancel")) buttons[$2] = 1; next }
+        $1 == "checkbox" { if ($2 == "PRELOGON_UI") { values++; value = $3 }; next }
+        $1 == "event" {
+          if ($2 == "PreLogonDlg" && $3 == "Next" && $4 == "AddLocal" && $5 == "PreLogon" && $6 == "PRELOGON_UI=\"1\"") { add++; add_ord = $7 }
+          if ($2 == "PreLogonDlg" && $3 == "Next" && $4 == "Remove" && $5 == "PreLogon" && $6 == "NOT PRELOGON_UI") { rem++; rem_ord = $7 }
+          if ($4 == "NewDialog") last($2 "/" $3, $5, $6, $7)
+          next
+        }
+        $1 == "uiseq" { ui[$2] = $3; ui_cond[$2] = $4; next }
+        $1 == "execseq" { if ($2 == "SetPRELOGON_UI") in_exec = 1; next }
+        { print "unknown row: " $0; exit 1 }
+        END {
+          if (dialogs != 1 || !dialog_ok) { print "no PreLogonDlg with Next as its default and Cancel as its cancel button"; exit 1 }
+          if (box != 1 || !buttons["Next"] || !buttons["Back"] || !buttons["Cancel"]) { print "PreLogonDlg lacks the checkbox PreLogonCheckBox on PRELOGON_UI or a Next, Back or Cancel button"; exit 1 }
+          if (values != 1 || value != "1") { print "the CheckBox row of PRELOGON_UI is not the value 1"; exit 1 }
+          if (add != 1 || rem != 1) { print "PreLogonDlg Next lacks AddLocal PreLogon (PRELOGON_UI=\"1\") or Remove PreLogon (NOT PRELOGON_UI)"; exit 1 }
+          if (at["PreLogonDlg/Next"] != "VerifyReadyDlg\t1" || n["PreLogonDlg/Next"] != 1) { print "PreLogonDlg Next does not end in VerifyReadyDlg"; exit 1 }
+          if (add_ord + 0 >= max["PreLogonDlg/Next"] + 0 || rem_ord + 0 >= max["PreLogonDlg/Next"] + 0) { print "AddLocal or Remove comes after the NewDialog"; exit 1 }
+          if (at["PreLogonDlg/Back"] != "WelcomeDlg\t1" || n["PreLogonDlg/Back"] != 1) { print "PreLogonDlg Back does not end in WelcomeDlg"; exit 1 }
+          if (at["VerifyReadyDlg/Back"] != "PreLogonDlg\tNOT Installed" || n["VerifyReadyDlg/Back"] != 1) { print "VerifyReadyDlg Back does not end in PreLogonDlg (NOT Installed)"; exit 1 }
+          if (!("SetPRELOGON_UI" in ui) || !("MigrateFeatureStates" in ui) || !("WelcomeDlg" in ui)) { print "SetPRELOGON_UI, MigrateFeatureStates or WelcomeDlg is missing from InstallUISequence"; exit 1 }
+          if (ui_cond["SetPRELOGON_UI"] != "&PreLogon=3") { print "SetPRELOGON_UI has the condition " ui_cond["SetPRELOGON_UI"] ", expected &PreLogon=3"; exit 1 }
+          if (ui["SetPRELOGON_UI"] + 0 <= ui["MigrateFeatureStates"] + 0 || ui["SetPRELOGON_UI"] + 0 >= ui["WelcomeDlg"] + 0) { print "SetPRELOGON_UI is not after MigrateFeatureStates and before WelcomeDlg"; exit 1 }
+          if (in_exec) { print "SetPRELOGON_UI is in InstallExecuteSequence"; exit 1 }
+        }' <<<"$text")" || die "the MSI's pre-logon page: $got"
+      echo "  PreLogonDlg: checkbox PRELOGON_UI, Next sets PreLogon (AddLocal/Remove) then VerifyReadyDlg; Back WelcomeDlg; VerifyReadyDlg Back PreLogonDlg; SetPRELOGON_UI after MigrateFeatureStates (UI only)"
       ;;
     plap-component)
       awk -F'\t' 'NR == 1 && NF == 3 && $1 == "INSTALLDIR" && $2 == "WinVPNPLAPDll" && $3 ~ /^[0-9]+$/ \
@@ -672,11 +722,13 @@ for arch in "${ARCHES[@]}"; do
     || die "the MSI's CustomAction table could not be read"
   want="$(printf '%s\t%s\t%s\n' LaunchApplication 210 Path WixUIValidatePath 65 WixUIWixca WixUIPrintEula 65 WixUIWixca \
     SetARPNOMODIFY 51 ARPNOMODIFY InvokeBootstrapper 1026 MicrosoftEdgeWebview2Setup.exe \
-    SetARPINSTALLLOCATION 51 ARPINSTALLLOCATION SetINSTALLDIR 51 INSTALLDIR | LC_ALL=C sort)"
+    SetARPINSTALLLOCATION 51 ARPINSTALLLOCATION SetINSTALLDIR 51 INSTALLDIR SetPRELOGON_UI 51 PRELOGON_UI | LC_ALL=C sort)"
   [ "$got" = "$want" ] || die "the MSI's custom actions are '$got', expected '$want'"
   echo "  custom actions: $(cut -f1 <<<"$got" | tr '\n' ' ')"
   msi_expect "$MSI" "the install folder's pin" \
     "SELECT \`Target\` FROM \`CustomAction\` WHERE \`Action\`='SetINSTALLDIR'" "[ProgramFiles64Folder]WinVPN\\"
+  msi_expect "$MSI" "the pre-logon checkbox's setter" \
+    "SELECT \`Target\` FROM \`CustomAction\` WHERE \`Action\`='SetPRELOGON_UI'" "1"
   msi_expect "$MSI" "the WebView2 bootstrapper's command" \
     "SELECT \`Target\` FROM \`CustomAction\` WHERE \`Action\`='InvokeBootstrapper'" '/silent /install'
 
@@ -692,6 +744,16 @@ for arch in "${ARCHES[@]}"; do
   msi_query "$MSI" "SELECT \`Argument\`, \`Condition\`, \`Ordering\` FROM \`ControlEvent\` WHERE \`Dialog_\`='WelcomeDlg' AND \`Control_\`='Next' AND \`Event\`='NewDialog'" \
     >"$OUT/rows-$arch.txt" || die "the MSI's ControlEvent table could not be read"
   check_msi_rows welcome "$OUT/rows-$arch.txt"
+  # The pre-logon page: its dialog, checkbox, control events, and the checkbox's setter in the UI sequence only.
+  {
+    msi_query "$MSI" "SELECT \`Dialog\`, \`Control_First\`, \`Control_Default\`, \`Control_Cancel\` FROM \`Dialog\` WHERE \`Dialog\`='PreLogonDlg'" | sed 's/^/dialog\t/' \
+      && msi_query "$MSI" "SELECT \`Control\`, \`Type\`, \`Property\` FROM \`Control\` WHERE \`Dialog_\`='PreLogonDlg'" | sed 's/^/control\t/' \
+      && msi_query "$MSI" "SELECT \`Property\`, \`Value\` FROM \`CheckBox\`" | sed 's/^/checkbox\t/' \
+      && msi_query "$MSI" "SELECT \`Dialog_\`, \`Control_\`, \`Event\`, \`Argument\`, \`Condition\`, \`Ordering\` FROM \`ControlEvent\` WHERE \`Dialog_\`='PreLogonDlg' OR (\`Dialog_\`='VerifyReadyDlg' AND \`Control_\`='Back')" | sed 's/^/event\t/' \
+      && msi_query "$MSI" "SELECT \`Action\`, \`Sequence\`, \`Condition\` FROM \`InstallUISequence\`" | sed 's/^/uiseq\t/' \
+      && msi_query "$MSI" "SELECT \`Action\` FROM \`InstallExecuteSequence\`" | sed 's/^/execseq\t/'
+  } >"$OUT/rows-$arch.txt" || die "the MSI's pre-logon page could not be read"
+  check_msi_rows prelogon-dialog "$OUT/rows-$arch.txt"
   # SELECT * (Windows Installer refuses the column list here): the key column dropped.
   msi_query "$MSI" "SELECT * FROM \`MsiLockPermissionsEx\`" | cut -f2- >"$OUT/rows-$arch.txt" \
     || die "the MSI's MsiLockPermissionsEx table could not be read"

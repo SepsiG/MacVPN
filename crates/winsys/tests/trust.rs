@@ -286,3 +286,63 @@ fn a_private_folder_is_not_readable_by_others_and_an_inheriting_one_is() {
     assert!(macvpn_winsys::acl_check::readable_by_others(&open, &[me]).unwrap());
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+/// The pre-logon folder's file rule (WinVPN pre-logon): the reasons it gives, and the owner change of a file whose
+/// only fault is its owner (an administrator's `Copy-Item`). In ProgramData, like the real folder. Setting the owner
+/// to Administrators needs an elevated administrator (CI); a standard user (the test VM) gets `ERROR_INVALID_OWNER`
+/// and nothing changes.
+#[test]
+fn a_file_owned_by_an_untrusted_user_gets_administrators_as_its_owner_only_when_elevated() {
+    use macvpn_winsys::acl_check::{FileCheck, Why};
+    use macvpn_winsys::file::Protection;
+    use macvpn_winsys::sid::Sid;
+    struct Remove(PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = macvpn_winsys::known::program_data().unwrap().join(format!("winsys-owner-{}", uuid::Uuid::new_v4()));
+    let _remove = Remove(root.clone());
+    file::create_dir(&root, Some(Protection::Private)).unwrap();
+    let me = Sid::current_user().unwrap();
+    let also = std::slice::from_ref(&me);
+    // The test's user may write (`also`) but is not an accepted owner of a file (`owners` empty), as the service
+    // accepts no user.
+    let mine = root.join("Office.ovpn");
+    drop(file::create_new_owned(&mine, Protection::Private, &me).unwrap());
+    assert_eq!(acl_check::check_file_below(&root, &mine, also, &[]).unwrap(), FileCheck::OwnerOnly(me.clone()));
+    assert_eq!(acl_check::check_file_below(&root, &mine, also, also).unwrap(), FileCheck::Trusted);
+    // A reader stays a refusal: named by SID and ACE, and the owner is never changed for it.
+    let shared = root.join("Shared.ovpn");
+    drop(file::create_new_owned(&shared, Protection::Shared, &me).unwrap());
+    let FileCheck::Refused(refusal) = acl_check::check_file_below(&root, &shared, also, &[]).unwrap() else {
+        panic!("a file users can read is refused")
+    };
+    assert_eq!(refusal.path, shared);
+    assert!(matches!(refusal.why, Why::Grant { inherited: false, .. }), "{refusal}");
+    assert!(
+        refusal.to_string().ends_with("Shared.ovpn: an explicit ACE grants S-1-5-32-545 FILE_READ_DATA"),
+        "{refusal}"
+    );
+    assert!(acl_check::set_owner_to_administrators(&root, &shared, also, &[]).is_err());
+    let owner_of = |p: &Path| file::info(&file::open_metadata(p, false).unwrap()).unwrap().owner;
+    assert_eq!(owner_of(&shared), me);
+    // The owner change itself.
+    let changed = acl_check::set_owner_to_administrators(&root, &mine, also, &[]);
+    if macvpn_winsys::sid::this_process_is_elevated() {
+        assert_eq!(changed.unwrap(), me);
+        assert_eq!(owner_of(&mine), Sid::builtin_administrators());
+        assert_eq!(acl_check::check_file_below(&root, &mine, also, &[]).unwrap(), FileCheck::Trusted);
+    } else {
+        assert_eq!(changed.unwrap_err().raw_os_error(), Some(1307), "ERROR_INVALID_OWNER");
+        assert_eq!(owner_of(&mine), me);
+    }
+    // A second name (hard link) is refused before anything changes.
+    let linked = root.join("Linked.ovpn");
+    drop(file::create_new_owned(&linked, Protection::Private, &me).unwrap());
+    fs::hard_link(&linked, root.join("Linked-2.ovpn")).unwrap();
+    let e = acl_check::set_owner_to_administrators(&root, &linked, also, &[]).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    assert_eq!(owner_of(&linked), me);
+}

@@ -21,12 +21,21 @@
 //! file itself and are checked as such. Only a plain absolute path on a drive letter is accepted (no UNC: another
 //! machine decides what a share contains). Any read failure is an error, which the caller treats as "not
 //! admin-only" (fail closed).
+//!
+//! Every check has a variant that says why (a [`Refusal`]: the object and its untrusted owner, the first ACE that
+//! grants a refused right with its SID and whether it is inherited, a null DACL or a reparse point), for the logs.
+//! The WinVPN pre-logon folder's files have [`check_file_below`]: a file whose only fault is its owner (an
+//! administrator's copy is owned by the administrator's own SID) may get `BUILTIN\Administrators` as its owner
+//! with [`set_owner_to_administrators`], the only change any function here makes.
 
 use crate::file::{self, AceEntry};
 use crate::sid::Sid;
 use crate::util::plain_absolute;
+use std::fmt;
+use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 
 const FILE_WRITE_DATA: u32 = 0x0002; // FILE_ADD_FILE on a directory
 const FILE_APPEND_DATA: u32 = 0x0004; // FILE_ADD_SUBDIRECTORY on a directory
@@ -58,6 +67,8 @@ const REPLACE_ROOT_RIGHTS: u32 = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_
 
 /// `INHERIT_ONLY_ACE` (winnt.h).
 const INHERIT_ONLY_ACE: u8 = 0x08;
+/// `INHERITED_ACE` (winnt.h).
+const INHERITED_ACE: u8 = 0x10;
 /// `IO_REPARSE_TAG_APPEXECLINK` (winnt.h): an app execution alias, which starts another program.
 const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
 
@@ -69,11 +80,99 @@ fn trusted() -> io::Result<[Sid; 3]> {
     Ok([Sid::local_system(), Sid::parse(ADMINISTRATORS)?, Sid::parse(TRUSTED_INSTALLER)?])
 }
 
+/// The rights a refusal names, in this order.
+const RIGHT_NAMES: [(u32, &str); 10] = [
+    (FILE_READ_DATA, "FILE_READ_DATA"),
+    (FILE_WRITE_DATA, "FILE_WRITE_DATA"),
+    (FILE_APPEND_DATA, "FILE_APPEND_DATA"),
+    (FILE_DELETE_CHILD, "FILE_DELETE_CHILD"),
+    (DELETE, "DELETE"),
+    (WRITE_DAC, "WRITE_DAC"),
+    (WRITE_OWNER, "WRITE_OWNER"),
+    (GENERIC_READ, "GENERIC_READ"),
+    (GENERIC_WRITE, "GENERIC_WRITE"),
+    (GENERIC_ALL, "GENERIC_ALL"),
+];
+
+/// Why one object is not admin-only (the first finding), for the logs. SIDs are given as strings: nothing is
+/// looked up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// Its owner is not trusted (an owner may always rewrite the DACL).
+    Owner(Sid),
+    /// An allow ACE (or an ACE of a type whose grantee is not parsed: `grantee` `None`) that applies to the object
+    /// grants `rights` (only the refused ones) to an untrusted SID.
+    Grant {
+        /// The SID the ACE grants the rights to.
+        grantee: Option<Sid>,
+        /// The refused rights it grants.
+        rights: u32,
+        /// Whether the ACE was inherited from the folder above (else it was set on the object itself).
+        inherited: bool,
+    },
+    /// A null DACL: everyone has every right.
+    NullDacl,
+    /// A symbolic link, junction, mount point or app execution alias (its tag).
+    ReparsePoint(u32),
+    /// Not a folder where one is required.
+    NotAFolder,
+    /// The path is not the root or below it.
+    Outside,
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::Owner(sid) => write!(f, "untrusted owner {sid}"),
+            Why::Grant { grantee, rights, inherited } => {
+                let origin = if *inherited { "an inherited" } else { "an explicit" };
+                let names: Vec<&str> =
+                    RIGHT_NAMES.iter().filter(|(bit, _)| rights & bit != 0).map(|(_, name)| *name).collect();
+                match grantee {
+                    Some(sid) => write!(f, "{origin} ACE grants {sid} {}", names.join("|")),
+                    None => write!(f, "{origin} ACE of another type grants {}", names.join("|")),
+                }
+            }
+            Why::NullDacl => write!(f, "no DACL (everyone has full access)"),
+            Why::ReparsePoint(tag) => write!(f, "a reparse point (tag {tag:#010x})"),
+            Why::NotAFolder => write!(f, "not a folder"),
+            Why::Outside => write!(f, "outside the checked folder"),
+        }
+    }
+}
+
+/// [`Why`] with the object it is about: `<path>: <why>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// The object that failed (the checked path or one of its ancestors).
+    pub path: PathBuf,
+    /// What is wrong with it.
+    pub why: Why,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.why)
+    }
+}
+
+/// What [`check_file_below`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileCheck {
+    /// Only the trusted SIDs can change it and nobody else can read it.
+    Trusted,
+    /// Everything is in order but its owner (this SID): [`set_owner_to_administrators`] may fix that.
+    OwnerOnly(Sid),
+    /// Something else is wrong (the first finding).
+    Refused(Refusal),
+}
+
 /// Whether only SYSTEM, Administrators and TrustedInstaller can change the file at `path` (see the module
 /// documentation). `Err` when the path is not a plain absolute path or anything on it cannot be read.
 pub fn is_admin_only(path: &Path) -> io::Result<bool> {
     plain_absolute(path)?;
-    check_chain(path, &trusted()?, |depth| if depth <= 1 { WRITE_RIGHTS } else { ANCESTOR_WRITE_RIGHTS })
+    let rights_at = |depth| if depth <= 1 { WRITE_RIGHTS } else { ANCESTOR_WRITE_RIGHTS };
+    Ok(chain_refusal(path, &trusted()?, rights_at, 0)?.is_none())
 }
 
 /// Like [`is_admin_only`], for a folder tree whose parents are not admin-only in the strict sense, such as
@@ -91,15 +190,15 @@ pub fn is_admin_only_below(root: &Path, path: &Path) -> io::Result<bool> {
 /// as writers). The WinVPN Service passes nothing; its tests pass the user that runs them, who cannot create a
 /// folder owned by SYSTEM.
 pub fn is_admin_only_below_trusting(root: &Path, path: &Path, also: &[Sid]) -> io::Result<bool> {
-    plain_absolute(root)?;
-    plain_absolute(path)?;
-    let root_depth = component_keys(root).len();
-    let Some(path_depth) = below_depth(root, path) else { return Ok(false) };
-    // `depth` counts from `path` upwards: 0 is `path`, so the object is within the tree while depth <= path_depth - root_depth.
-    let inside = path_depth - root_depth;
-    let mut trusted = trusted()?.to_vec();
-    trusted.extend_from_slice(also);
-    check_chain(path, &trusted, |depth| rights_below_root(depth, inside))
+    Ok(admin_only_below_refusal(root, path, also)?.is_none())
+}
+
+/// [`is_admin_only_below_trusting`] with the reason: `None` when `path` is admin-only below `root`, else the first
+/// object that is not and why.
+pub fn admin_only_below_refusal(root: &Path, path: &Path, also: &[Sid]) -> io::Result<Option<Refusal>> {
+    let (writers, inside) = below_root(root, path, also)?;
+    let Some(inside) = inside else { return Ok(Some(Refusal { path: path.to_path_buf(), why: Why::Outside })) };
+    chain_refusal(path, &writers, |depth| rights_below_root(depth, inside), 0)
 }
 
 /// Whether anyone but SYSTEM, Administrators, TrustedInstaller and `also` can read `path` itself (list it, when
@@ -111,27 +210,100 @@ pub fn is_admin_only_below_trusting(root: &Path, path: &Path, also: &[Sid]) -> i
 /// followed (the caller checks the chain with [`is_admin_only_below_trusting`]). `Err` when the path is not plain
 /// or cannot be read.
 pub fn readable_by_others(path: &Path, also: &[Sid]) -> io::Result<bool> {
+    Ok(readable_refusal(path, also)?.is_some())
+}
+
+/// [`readable_by_others`] with the reason: the first ACE that lets another SID read `path`.
+pub fn readable_refusal(path: &Path, also: &[Sid]) -> io::Result<Option<Refusal>> {
     plain_absolute(path)?;
     let mut trusted = trusted()?.to_vec();
     trusted.extend_from_slice(also);
     let f = file::open_metadata(path, false)?;
     let (_, aces) = file::owner_and_aces(&f)?;
-    Ok(others_can_read(aces.as_deref(), &trusted))
+    Ok(grant_refusal(aces.as_deref(), READ_RIGHTS, &trusted).map(|why| Refusal { path: path.to_path_buf(), why }))
 }
 
-/// The pure rule of [`readable_by_others`].
-fn others_can_read(aces: Option<&[AceEntry]>, trusted: &[Sid]) -> bool {
-    let Some(aces) = aces else { return true };
-    aces.iter().any(|a| {
-        if a.flags & INHERIT_ONLY_ACE != 0 || a.mask & READ_RIGHTS == 0 {
-            return false;
+/// The rule for a file of the WinVPN pre-logon folder (or the folder itself), with the reason: every object from
+/// `root` down to `path` admin-only as [`admin_only_below_refusal`] says (with `also` trusted as owners and writers
+/// above `path`, and as writers and readers of `path`), nobody else may read `path`, and `path` is owned by
+/// SYSTEM, Administrators, TrustedInstaller or one of `owners`. A name surrogate or app execution alias is refused
+/// (`path` included); `path` is opened without following it. [`FileCheck::OwnerOnly`] when only the owner of
+/// `path` itself fails. The service passes SYSTEM and Administrators for both; its tests pass their own user in
+/// `also` only, so that a file of theirs has an untrusted owner.
+pub fn check_file_below(root: &Path, path: &Path, also: &[Sid], owners: &[Sid]) -> io::Result<FileCheck> {
+    let f = file::open_metadata(path, false)?;
+    check_open_file_below(&f, root, path, also, owners)
+}
+
+/// [`check_file_below`] on the handle `f` of `path` (opened without following a reparse point).
+fn check_open_file_below(f: &File, root: &Path, path: &Path, also: &[Sid], owners: &[Sid]) -> io::Result<FileCheck> {
+    let (writers, inside) = below_root(root, path, also)?;
+    let refused = |why| Ok(FileCheck::Refused(Refusal { path: path.to_path_buf(), why }));
+    let Some(inside) = inside else { return refused(Why::Outside) };
+    if let Some(r) = chain_refusal(path, &writers, |depth| rights_below_root(depth, inside), 1)? {
+        return Ok(FileCheck::Refused(r));
+    }
+    if let Some(tag) = file::info(f)?.reparse_tag.filter(|t| refused_tag(*t)) {
+        return refused(Why::ReparsePoint(tag));
+    }
+    let mut owners = owners.to_vec();
+    owners.extend(trusted()?);
+    let (owner, aces) = file::owner_and_aces(f)?;
+    Ok(file_verdict(path, &owner, aces.as_deref(), &writers, &owners))
+}
+
+/// Sets the owner of the file `path` below `root` to `BUILTIN\Administrators` when [`check_file_below`] (with the
+/// same arguments) finds that only its owner is wrong, and returns the owner it had. Nothing else is changed (not
+/// the DACL, never a folder). The file is opened once, with `WRITE_OWNER` and without following a reparse point;
+/// the check and the change use that handle. Refused (`Err`, nothing changed) for a folder, any reparse point, a
+/// file with more than one name (hard links: not what an administrator's copy makes) or a file that is not
+/// [`FileCheck::OwnerOnly`]. The caller must check the file again afterwards. Needs the right to make
+/// Administrators an owner: the WinVPN Service (SYSTEM) and elevated administrators have it; anyone else gets
+/// `ERROR_INVALID_OWNER`.
+pub fn set_owner_to_administrators(root: &Path, path: &Path, also: &[Sid], owners: &[Sid]) -> io::Result<Sid> {
+    let refuse = |what: String| Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}", path.display())));
+    let f = file::open_for_owner_change(path)?;
+    let info = file::info(&f)?;
+    if info.attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        return refuse("a folder".into());
+    }
+    if let Some(tag) = info.reparse_tag {
+        return refuse(Why::ReparsePoint(tag).to_string());
+    }
+    if info.links != 1 {
+        return refuse(format!("{} names (hard links)", info.links));
+    }
+    match check_open_file_below(&f, root, path, also, owners)? {
+        FileCheck::OwnerOnly(was) => {
+            file::set_owner(&f, &Sid::parse(ADMINISTRATORS)?)?;
+            Ok(was)
         }
-        match (&a.sid, a.allow) {
-            (Some(sid), true) => !trusted.contains(sid),
-            (Some(_), false) => false,
-            (None, _) => true,
-        }
-    })
+        FileCheck::Trusted => refuse("the owner is trusted already".into()),
+        FileCheck::Refused(r) => refuse(r.why.to_string()),
+    }
+}
+
+/// The trusted writers (SYSTEM, Administrators, TrustedInstaller and `also`) and how many levels of `path` lie
+/// within `root` (`None`: `path` is not `root` or below it).
+fn below_root(root: &Path, path: &Path, also: &[Sid]) -> io::Result<(Vec<Sid>, Option<usize>)> {
+    plain_absolute(root)?;
+    plain_absolute(path)?;
+    let mut writers = trusted()?.to_vec();
+    writers.extend_from_slice(also);
+    // `depth` counts from `path` upwards: 0 is `path`, so the object is within the tree while depth <= path_depth - root_depth.
+    let inside = below_depth(root, path).map(|depth| depth - component_keys(root).len());
+    Ok((writers, inside))
+}
+
+/// The pure rule for the file itself: no ACE that applies to it grants a write or read right to anyone but
+/// `writers`, and its owner is one of `owners`; [`FileCheck::OwnerOnly`] when only the owner fails.
+fn file_verdict(path: &Path, owner: &Sid, aces: Option<&[AceEntry]>, writers: &[Sid], owners: &[Sid]) -> FileCheck {
+    let finding = grant_refusal(aces, WRITE_RIGHTS, writers).or_else(|| grant_refusal(aces, READ_RIGHTS, writers));
+    match finding {
+        Some(why) => FileCheck::Refused(Refusal { path: path.to_path_buf(), why }),
+        None if owners.contains(owner) => FileCheck::Trusted,
+        None => FileCheck::OwnerOnly(owner.clone()),
+    }
 }
 
 /// The rights refused on the object `depth` levels above `path`, when `inside` levels of the chain lie within the
@@ -151,41 +323,60 @@ fn below_depth(root: &Path, path: &Path) -> Option<usize> {
     (p.len() >= r.len() && p[..r.len()] == r[..]).then_some(p.len())
 }
 
-/// Walks `path` and its ancestors (`depth` 0 is `path`), refusing reparse points and applying
-/// [`only_trusted_can_write`] with `trusted` and the rights `rights_at(depth)`.
-fn check_chain(path: &Path, trusted: &[Sid], rights_at: impl Fn(usize) -> u32) -> io::Result<bool> {
-    for (depth, p) in path.ancestors().enumerate() {
+/// A reparse point the checks refuse: a name surrogate (symlink, junction, mount point) or an app execution alias.
+fn refused_tag(tag: u32) -> bool {
+    file::is_name_surrogate(tag) || tag == IO_REPARSE_TAG_APPEXECLINK
+}
+
+/// Walks `path` and its ancestors from `from_depth` up (`depth` 0 is `path`), refusing reparse points and
+/// applying [`write_refusal`] with `trusted` and the rights `rights_at(depth)`: the first object that fails.
+fn chain_refusal(
+    path: &Path,
+    trusted: &[Sid],
+    rights_at: impl Fn(usize) -> u32,
+    from_depth: usize,
+) -> io::Result<Option<Refusal>> {
+    for (depth, p) in path.ancestors().enumerate().skip(from_depth) {
+        let refusal = |why| Ok(Some(Refusal { path: p.to_path_buf(), why }));
         let f = file::open_metadata(p, false)?;
-        if let Some(tag) = file::info(&f)?.reparse_tag
-            && (file::is_name_surrogate(tag) || tag == IO_REPARSE_TAG_APPEXECLINK)
-        {
-            return Ok(false);
+        if let Some(tag) = file::info(&f)?.reparse_tag.filter(|t| refused_tag(*t)) {
+            return refusal(Why::ReparsePoint(tag));
         }
         let (owner, aces) = file::owner_and_aces(&f)?;
-        if !only_trusted_can_write(&owner, aces.as_deref(), rights_at(depth), trusted) {
-            return Ok(false);
+        if let Some(why) = write_refusal(&owner, aces.as_deref(), rights_at(depth), trusted) {
+            return refusal(why);
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
 /// The rule for one object: a trusted owner, a DACL, and no ACE that applies to the object and grants any of
-/// `rights` to anyone but the trusted SIDs.
-fn only_trusted_can_write(owner: &Sid, aces: Option<&[AceEntry]>, rights: u32, trusted: &[Sid]) -> bool {
+/// `rights` to anyone but the trusted SIDs. `None` when it holds, else the first finding.
+fn write_refusal(owner: &Sid, aces: Option<&[AceEntry]>, rights: u32, trusted: &[Sid]) -> Option<Why> {
     if !trusted.contains(owner) {
-        return false;
+        return Some(Why::Owner(owner.clone()));
     }
-    let Some(aces) = aces else { return false };
-    aces.iter().all(|a| {
+    grant_refusal(aces, rights, trusted)
+}
+
+/// The first ACE that applies to the object and grants any of `rights` to anyone but `trusted` (inherit-only and
+/// deny ACEs are skipped; an ACE of another type, whose grantee is not parsed, counts). A null DACL grants all.
+fn grant_refusal(aces: Option<&[AceEntry]>, rights: u32, trusted: &[Sid]) -> Option<Why> {
+    let Some(aces) = aces else { return Some(Why::NullDacl) };
+    aces.iter().find_map(|a| {
         if a.flags & INHERIT_ONLY_ACE != 0 || a.mask & rights == 0 {
-            return true;
+            return None;
         }
         match (&a.sid, a.allow) {
-            (Some(sid), true) => trusted.contains(sid),
+            (Some(sid), true) if trusted.contains(sid) => None,
             // A deny ACE (allow and deny ACEs are the only ones whose SID is parsed).
-            (Some(_), false) => true,
-            // Any other type: its grantee is unknown.
-            (None, _) => false,
+            (Some(_), false) => None,
+            // An untrusted allow, or any other type: its grantee is unknown.
+            (grantee, _) => Some(Why::Grant {
+                grantee: grantee.clone(),
+                rights: a.mask & rights,
+                inherited: a.flags & INHERITED_ACE != 0,
+            }),
         }
     })
 }
@@ -196,6 +387,81 @@ mod tests {
 
     fn ace(allow: bool, sid: Option<&Sid>, mask: u32, flags: u8) -> AceEntry {
         AceEntry { allow, sid: sid.cloned(), mask, flags }
+    }
+
+    /// The write rule as a yes/no.
+    fn only_trusted_can_write(owner: &Sid, aces: Option<&[AceEntry]>, rights: u32, trusted: &[Sid]) -> bool {
+        write_refusal(owner, aces, rights, trusted).is_none()
+    }
+
+    /// The read rule as a yes/no.
+    fn others_can_read(aces: Option<&[AceEntry]>, trusted: &[Sid]) -> bool {
+        grant_refusal(aces, READ_RIGHTS, trusted).is_some()
+    }
+
+    #[test]
+    fn a_refusal_names_the_owner_or_the_ace_and_its_rights() {
+        let trusted = trusted().unwrap();
+        let [system, admins, _] = trusted.clone();
+        let user = Sid::parse("S-1-5-21-1-2-3-1001").unwrap();
+        const FULL: u32 = 0x001F_01FF;
+        assert_eq!(write_refusal(&user, Some(&[]), WRITE_RIGHTS, &trusted), Some(Why::Owner(user.clone())));
+        // Explorer's "You don't have permission - Continue" adds the user's own explicit full-control ACE.
+        let explorer = [
+            ace(true, Some(&system), FULL, 0x03),
+            ace(true, Some(&admins), FULL, 0x03),
+            ace(true, Some(&user), FULL, 0x03),
+        ];
+        let why = write_refusal(&system, Some(&explorer), WRITE_RIGHTS, &trusted).unwrap();
+        assert_eq!(why, Why::Grant { grantee: Some(user.clone()), rights: FULL & WRITE_RIGHTS, inherited: false });
+        let refusal = Refusal { path: PathBuf::from(r"C:\ProgramData\WinVPN-Managed\prelogon"), why };
+        assert_eq!(
+            refusal.to_string(),
+            "C:\\ProgramData\\WinVPN-Managed\\prelogon: an explicit ACE grants S-1-5-21-1-2-3-1001 \
+             FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_DELETE_CHILD|DELETE|WRITE_DAC|WRITE_OWNER"
+        );
+        // An inherited read ACE for Users, an ACE whose grantee is not parsed, a null DACL, an owner, a link.
+        let users = Sid::builtin_users();
+        let read = grant_refusal(Some(&[ace(true, Some(&users), 0x0012_0089, 0x10)]), READ_RIGHTS, &trusted);
+        assert_eq!(read.unwrap().to_string(), "an inherited ACE grants S-1-5-32-545 FILE_READ_DATA");
+        let other = grant_refusal(Some(&[ace(true, None, GENERIC_ALL, 0)]), WRITE_RIGHTS, &trusted);
+        assert_eq!(other.unwrap().to_string(), "an explicit ACE of another type grants GENERIC_ALL");
+        assert_eq!(Why::NullDacl.to_string(), "no DACL (everyone has full access)");
+        assert_eq!(Why::Owner(user).to_string(), "untrusted owner S-1-5-21-1-2-3-1001");
+        assert_eq!(Why::ReparsePoint(0xA000_000C).to_string(), "a reparse point (tag 0xa000000c)");
+    }
+
+    #[test]
+    fn a_file_whose_only_fault_is_its_owner_may_have_its_owner_set() {
+        let trusted = trusted().unwrap();
+        let [system, admins, _] = trusted.clone();
+        let (admin_user, users) = (Sid::parse("S-1-5-21-1-2-3-500").unwrap(), Sid::builtin_users());
+        let path = Path::new(r"C:\ProgramData\WinVPN-Managed\prelogon\Office.ovpn");
+        const FULL: u32 = 0x001F_01FF;
+        // Copy-Item by an elevated administrator: the folder's inherited ACEs, the admin's own SID as the owner.
+        let inherited = [ace(true, Some(&system), FULL, 0x10), ace(true, Some(&admins), FULL, 0x10)];
+        let verdict = |owner: &Sid, aces: &[AceEntry]| file_verdict(path, owner, Some(aces), &trusted, &trusted);
+        assert_eq!(verdict(&admin_user, &inherited), FileCheck::OwnerOnly(admin_user.clone()));
+        assert_eq!(verdict(&admins, &inherited), FileCheck::Trusted);
+        assert_eq!(verdict(&system, &inherited), FileCheck::Trusted);
+        // Anything else wrong stays a refusal, whoever the owner is: the owner's own ACE, a reader, no DACL.
+        let own_ace = [inherited[0].clone(), ace(true, Some(&admin_user), FULL, 0)];
+        let refused = |why| FileCheck::Refused(Refusal { path: path.to_path_buf(), why });
+        assert_eq!(
+            verdict(&admin_user, &own_ace),
+            refused(Why::Grant { grantee: Some(admin_user.clone()), rights: FULL & WRITE_RIGHTS, inherited: false })
+        );
+        let readable = [inherited[0].clone(), ace(true, Some(&users), 0x0012_00A9, 0x10)];
+        assert_eq!(
+            verdict(&admin_user, &readable),
+            refused(Why::Grant { grantee: Some(users.clone()), rights: FILE_READ_DATA, inherited: true })
+        );
+        assert_eq!(file_verdict(path, &admin_user, None, &trusted, &trusted), refused(Why::NullDacl));
+        // The owners a file may have can be narrower than the writers (the tests' own user writes, never owns).
+        assert_eq!(
+            file_verdict(path, &admin_user, Some(&own_ace), &[system.clone(), admin_user.clone()], &trusted),
+            FileCheck::OwnerOnly(admin_user)
+        );
     }
 
     #[test]

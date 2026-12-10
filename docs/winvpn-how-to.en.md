@@ -352,11 +352,26 @@ To change a config, replace its file; to withdraw it, delete the file. Replace f
 
 ## 31. Turn on the VPN before Windows sign-in (administrators)
 
-The **pre-logon VPN** (from 2.1.17) adds a **WinVPN pre-logon VPN** tile to the Windows sign-in screen, so users can connect an OpenVPN config before signing in (for example to sign in to a domain over the VPN). It is off by default. It is new and has so far been checked only in automated tests, not yet on a real Windows sign-in screen: treat it as a preview and try it on a test PC first.
+The **pre-logon VPN** (from 2.1.17) adds a **WinVPN pre-logon VPN** tile to the Windows sign-in screen, so users can connect an OpenVPN config before signing in (for example to sign in to a domain over the VPN). It is off by default. From 2.1.18 it has also been tried on a real Windows 11 sign-in screen (OpenVPN with a one-time code, hand-over and sign-out); still try it on a test PC before you roll it out.
 
-1. In an administrator PowerShell: `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL`. (`PRELOGON=1` works too, but only at a first install or when updating from 2.1.16 or older.) Later updates keep it.
+<<<<<<< HEAD
+1. In an administrator PowerShell: `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL`. (`PRELOGON=1` works too, but only at a first install or when updating from 2.1.16 or older.) Later updates keep it. From the version after 2.1.17 you can also use the installer window: double-click the MSI, click **Next**, and on the **Pre-logon VPN** page tick **Install the pre-logon VPN**.
 2. Copy the OpenVPN configs, and the files they reference, into `C:\ProgramData\WinVPN-Managed\prelogon\`, which the WinVPN Service creates and only SYSTEM and Administrators can read. *Copy* them (`Copy-Item`, Group Policy, Intune), do not move them: a moved file keeps its old permissions and is skipped.
+=======
+1. In an administrator PowerShell: `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL`. (`PRELOGON=1` works too, but only at a first install or when updating from 2.1.16 or older.) Later updates keep it.
+2. Copy the OpenVPN configs, and the files they reference, into `C:\ProgramData\WinVPN-Managed\prelogon\`, which the WinVPN Service creates and only SYSTEM and Administrators can read. *Copy* them (`Copy-Item` in an administrator PowerShell, a remote administrator session, Group Policy, Intune). A copy made under an administrator's own account is owned by that account: the service then makes Administrators the owner and logs it (`pre-logon: Office.ovpn: owner set to Administrators (was S-1-5-21-…)`). Do not move them: a moved file keeps its old permissions, and if others can read or change it, it is skipped.
+>>>>>>> fix/prelogon-owner
 3. Restart the PC. The tile appears on the sign-in screen after a restart, or when every user has signed out.
+
+**Remote or silent deployment.** As an administrator (an elevated remote PowerShell session, or a tool running as SYSTEM such as Intune or a Group Policy startup script):
+
+```powershell
+msiexec.exe /i "C:\path\WinVPN-<version>-x64.msi" ADDLOCAL=ALL /qn /norestart /l*v C:\Windows\Temp\winvpn-install.log
+Restart-Service WinVPN   # or wait: the service creates the prelogon folder when it starts
+Copy-Item 'C:\path\Office.ovpn', 'C:\path\ca.crt' 'C:\ProgramData\WinVPN-Managed\prelogon\'
+```
+
+The service creates the `prelogon` folder at its first start, so copy the configs only once it exists (restart the WinVPN Service, or wait for it to start). Tools running as SYSTEM (Intune, Group Policy) copy files owned by SYSTEM, which is fine as it is. Then restart the PC for the tile.
 
 A config with a risky directive, or a non-OpenVPN file, is left out without a message on the tile; the reason is in `C:\ProgramData\WinVPN\service.log` (lines starting with `pre-logon:`). To turn it off: `msiexec.exe /i WinVPN-<version>-x64.msi REMOVE=PreLogon`. Details: [user guide, 18](winvpn-user-guide.en.md#18-pre-logon-vpn-for-administrators).
 

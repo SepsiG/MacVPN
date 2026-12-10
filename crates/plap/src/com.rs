@@ -375,6 +375,14 @@ impl Credential_Impl {
         })
     }
 
+    /// The field the submit arrow sits next to: the tile's choice, the status line on the info tile.
+    fn submit_adjacent(&self) -> Result<Field> {
+        Ok(match &*lock(&self.kind)? {
+            Kind::Config(t) => t.submit_adjacent(),
+            Kind::Info(_) => Field::Status,
+        })
+    }
+
     fn focused(&self) -> Result<Option<Field>> {
         Ok(match &*lock(&self.kind)? {
             Kind::Config(t) => t.focused(),
@@ -389,7 +397,9 @@ impl Credential_Impl {
         })
     }
 
-    /// Pushes the status line, the field visibility and the cleared secret fields to LogonUI.
+    /// Pushes the status line, the field visibility, the arrow's place and the cleared secret fields to LogonUI.
+    /// LogonUI reads `GetSubmitButtonValue` only when it lays out the tile, so a phase that shows other fields
+    /// (the server's code, connected) moves the arrow with `SetFieldSubmitButton`, after the fields are shown.
     fn push(&self) -> Result<()> {
         let Some(events) = lock(&self.events)?.clone() else { return Ok(()) };
         let me: ICredentialProviderCredential = self.to_interface();
@@ -405,6 +415,7 @@ impl Credential_Impl {
                 let state = if self.shown(field)? { field_state(field) } else { CPFS_HIDDEN };
                 events.SetFieldState(&me, field.id(), state)?;
             }
+            events.SetFieldSubmitButton(&me, Field::Submit.id(), self.submit_adjacent()?.id())?;
             if let Some(field) = self.focused()? {
                 events.SetFieldInteractiveState(&me, field.id(), CPFIS_FOCUSED)?;
             }
@@ -623,7 +634,7 @@ impl ICredentialProviderCredential_Impl for Credential_Impl {
     }
 
     fn GetSubmitButtonValue(&self, id: u32) -> Result<u32> {
-        guard(|| if id == Field::Submit.id() { Ok(Field::Status.id()) } else { Err(E_INVALIDARG.into()) })
+        guard(|| if id == Field::Submit.id() { Ok(self.submit_adjacent()?.id()) } else { Err(E_INVALIDARG.into()) })
     }
 
     fn GetComboBoxValueCount(&self, _id: u32, _items: *mut u32, _selected: *mut u32) -> Result<()> {

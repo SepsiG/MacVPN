@@ -1,6 +1,6 @@
 {
   "name": "macvpn-ui",
-  "version": "2.1.17",
+  "version": "2.1.18",
   "private": true,
   "description": "MacVPN Tauri UI (Svelte + TypeScript + Vite)",
   "license": "MIT",

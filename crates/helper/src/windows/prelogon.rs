@@ -93,7 +93,8 @@ pub struct PrelogonConfig {
 pub struct PrelogonList {
     /// Why nothing can be listed (the folder is unsafe or unreadable), in the request's language.
     pub folder_problem: Option<String>,
-    /// `<file>: <reason>` for every file left out (for `service.log`, never for the sign-in screen).
+    /// `<file>: <reason>` for every file left out, or why the folder itself was refused (for `service.log`, never
+    /// for the sign-in screen).
     pub skipped: Vec<String>,
     /// The configs the sign-in screen may start, in file name order.
     pub configs: Vec<PrelogonConfig>,
