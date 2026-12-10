@@ -16,7 +16,7 @@ workspace = true
 [dependencies]
 base64 = "0.23.1"
 # X25519 for the WireGuard public key (`wireguard_keys`): already in the build through ed25519-dalek, no new crate.
-curve25519-dalek = { version = "=5.0.0", default-features = false, features = ["zeroize"] }
+curve25519-dalek = { version = "=5.1.0", default-features = false, features = ["zeroize"] }
 ed25519-dalek = "3.0.0"
 idna = "1.1.0"
 regex = "1.13.1"

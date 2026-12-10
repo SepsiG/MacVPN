@@ -72,6 +72,28 @@ test('an unavailable row links System Status when its engine can be installed', 
   assert.equal(engineLink({ ...row, available: true }), false);
 });
 
+test('a long status line stays inside the card: the type and the link keep their place, the status shortens', () => {
+  const src = readFileSync(new URL('./MenuRow.svelte', import.meta.url), 'utf8');
+  const rule = (selector: string) => {
+    const start = src.indexOf(`\n  ${selector} {`);
+    assert.ok(start >= 0, selector);
+    return src.slice(start, src.indexOf('}', start));
+  };
+  // The line clips at the card's text column (no overflow onto the switch, no horizontal scroll bar).
+  assert.match(rule('.subtitle'), /overflow: hidden;/);
+  // The type ("OpenVPN") is never squeezed away.
+  assert.match(rule('.type'), /flex: none;/);
+  // The status (a reason such as "Not available: Permission (root…)") gives way, with an ellipsis.
+  const status = rule('.status');
+  assert.match(status, /flex: 0 1 auto;/);
+  assert.match(status, /min-width: 0;/);
+  assert.match(status, /text-overflow: ellipsis;/);
+  assert.match(status, /white-space: nowrap;/);
+  // "– System Status" stays whole after it.
+  assert.match(rule('.sep'), /flex: none;/);
+  assert.match(rule('.link'), /flex: none;/);
+});
+
 test('rows and the detail render the System Status link', () => {
   // The popover's cards, the Connections list's rows (the folder tree) and the detail header.
   for (const file of ['./MenuRow.svelte', './folders/FolderTree.svelte', './manage/Detail.svelte']) {

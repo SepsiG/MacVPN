@@ -149,6 +149,7 @@
   .subtitle {
     display: flex;
     min-width: 0;
+    overflow: hidden;
     margin-top: 1px;
     font-size: var(--text-sm);
     line-height: 14px;
@@ -156,10 +157,7 @@
     white-space: nowrap;
   }
   .type {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: none;
   }
   .traffic-row {
     display: flex;
@@ -186,11 +184,13 @@
     flex: none;
     padding: 0 4px;
   }
+  /* The part that gives way on a narrow line: the type before it and "– System Status" after it stay whole. */
   .status {
-    flex: 0 0 auto;
-    max-width: 100%;
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }

@@ -415,8 +415,15 @@ fn macos_popover(
     let scale = window.scale_factor().ok()?;
     let frame = window.outer_size().ok()?;
     let window_points = (f64::from(frame.width) / scale, f64::from(frame.height) / scale);
-    let (x, y, placement) = popover_in_points((position, size), &monitors, window_points)?;
+    let (x, y, placement) = popover_in_points((position, size), &monitors, window_points, cursor_in_points(app))?;
     Some((x, y, placement == Placement::Above))
+}
+
+/// The pointer in points (macOS). tao reports it in points × the primary screen's scale, whichever screen it is on.
+fn cursor_in_points(app: &AppHandle) -> Option<(f64, f64)> {
+    let scale = app.primary_monitor().ok().flatten()?.scale_factor();
+    let cursor = app.cursor_position().ok()?;
+    (scale > 0.0).then(|| (cursor.x / scale, cursor.y / scale))
 }
 
 /// A screen as tao reports it on macOS: its origin and size in its OWN pixels (points × its scale).
@@ -427,34 +434,75 @@ pub struct ScreenInPixels {
     pub scale: f64,
 }
 
-/// The popover's top-left in points ([`popover_position`] done in points): the icon's screen is the one whose
-/// point rect holds the icon's pixels divided by that screen's scale. `None` when no screen holds the icon.
+/// The popover's top-left in points ([`popover_position`] done in points). The icon's pixels are in its own
+/// screen's scale, which the rect does not say, so a screen is a candidate when the icon's centre divided by its scale
+/// falls inside its point rect (the centre: a notched laptop reports the icon's top a few pixels above the screen). With mixed scales several can be (a laptop's pixel 1948 is also a point on a scale-1 screen
+/// beside it), so the candidates are ranked: a screen whose top edge the icon sits on (the menu bar) before one it
+/// does not, and among those the one under `cursor` (the pointer in points: the click on the icon), else the first.
+/// `None` when no screen holds the icon.
 pub fn popover_in_points(
     (position, size): (PhysicalPosition<f64>, PhysicalSize<f64>),
     screens: &[ScreenInPixels],
     window_points: (f64, f64),
+    cursor: Option<(f64, f64)>,
 ) -> Option<(i32, i32, Placement)> {
-    screens.iter().find_map(|s| {
-        if s.scale <= 0.0 {
-            return None;
-        }
-        let ox = f64::from(s.origin.x) / s.scale;
-        let oy = f64::from(s.origin.y) / s.scale;
-        let w = f64::from(s.size.width) / s.scale;
-        let h = f64::from(s.size.height) / s.scale;
-        let (ix, iy) = (position.x / s.scale, position.y / s.scale);
-        if !(ix >= ox && ix < ox + w && iy >= oy && iy < oy + h) {
-            return None;
-        }
-        let icon = (PhysicalPosition::new(ix, iy), PhysicalSize::new(size.width / s.scale, size.height / s.scale));
-        let screen = Some((
-            PhysicalPosition::new(ox.round() as i32, oy.round() as i32),
-            PhysicalSize::new(w.round() as u32, h.round() as u32),
-        ));
-        let (x, y) = popover_position(icon, window_points, screen);
-        Some((x, y, placement(iy, screen)))
-    })
+    let candidates: Vec<ScreenInPoints> =
+        screens.iter().filter_map(|s| ScreenInPoints::holding(s, (position, size))).collect();
+    let on_top_edge: Vec<&ScreenInPoints> = candidates.iter().filter(|c| c.icon_on_top_edge()).collect();
+    let ranked = if on_top_edge.is_empty() { candidates.iter().collect() } else { on_top_edge };
+    let chosen = cursor.and_then(|(cx, cy)| ranked.iter().find(|c| c.contains(cx, cy))).or_else(|| ranked.first())?;
+    let s = chosen.scale;
+    let icon = (chosen.icon, PhysicalSize::new(size.width / s, size.height / s));
+    let screen = Some((
+        PhysicalPosition::new(chosen.left.round() as i32, chosen.top.round() as i32),
+        PhysicalSize::new(chosen.width.round() as u32, chosen.height.round() as u32),
+    ));
+    let (x, y) = popover_position(icon, window_points, screen);
+    Some((x, y, placement(chosen.icon.y, screen)))
 }
+
+/// A screen in points, with the icon's top-left read in its scale ([`popover_in_points`]).
+struct ScreenInPoints {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+    icon: PhysicalPosition<f64>,
+}
+
+impl ScreenInPoints {
+    /// `screen` in points when the icon's centre, read in its scale, falls inside it.
+    fn holding(screen: &ScreenInPixels, (icon, size): (PhysicalPosition<f64>, PhysicalSize<f64>)) -> Option<Self> {
+        let scale = screen.scale;
+        if scale <= 0.0 {
+            return None;
+        }
+        let candidate = Self {
+            left: f64::from(screen.origin.x) / scale,
+            top: f64::from(screen.origin.y) / scale,
+            width: f64::from(screen.size.width) / scale,
+            height: f64::from(screen.size.height) / scale,
+            scale,
+            icon: PhysicalPosition::new(icon.x / scale, icon.y / scale),
+        };
+        let centre = ((icon.x + size.width / 2.0) / scale, (icon.y + size.height / 2.0) / scale);
+        candidate.contains(centre.0, centre.1).then_some(candidate)
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.left && x < self.left + self.width && y >= self.top && y < self.top + self.height
+    }
+
+    /// The icon sits at the screen's top edge, as a menu bar icon does (within [`TOP_EDGE_SLACK`]: a notched laptop
+    /// reports it 2 points above the screen).
+    fn icon_on_top_edge(&self) -> bool {
+        (self.icon.y - self.top).abs() <= TOP_EDGE_SLACK
+    }
+}
+
+/// How far (points) a menu bar icon's reported top may be from its screen's top edge ([`popover_in_points`]).
+const TOP_EDGE_SLACK: f64 = 4.0;
 
 /// Shows the popover at the tray icon ([`popover_position`]) and refreshes the state at once (the Swift menu's
 /// `.task { refresh() }`).
@@ -570,16 +618,98 @@ mod tests {
     fn on_mixed_scale_screens_the_popover_is_placed_in_points_under_its_icon() {
         // Icon on the Retina screen at point x 1200 (pixels 2400), 22 points wide.
         let retina = (PhysicalPosition::new(2400.0, 0.0), PhysicalSize::new(44.0, 48.0));
-        assert_eq!(popover_in_points(retina, &two_screens(), (330.0, 360.0)), Some((1046, 26, Placement::Below)));
+        assert_eq!(popover_in_points(retina, &two_screens(), (330.0, 360.0), None), Some((1046, 26, Placement::Below)));
         // Icon on the external screen at point x -400 (scale 1: pixels = points).
         let external = (PhysicalPosition::new(-400.0, 0.0), PhysicalSize::new(22.0, 24.0));
-        assert_eq!(popover_in_points(external, &two_screens(), (330.0, 360.0)), Some((-554, 26, Placement::Below)));
+        assert_eq!(
+            popover_in_points(external, &two_screens(), (330.0, 360.0), None),
+            Some((-554, 26, Placement::Below))
+        );
         // Near the external screen's left edge: kept 8 points inside it, not pushed onto the other screen.
         let edge = (PhysicalPosition::new(-2550.0, 0.0), PhysicalSize::new(22.0, 24.0));
-        assert_eq!(popover_in_points(edge, &two_screens(), (330.0, 360.0)).map(|p| p.0), Some(-2552));
+        assert_eq!(popover_in_points(edge, &two_screens(), (330.0, 360.0), None).map(|p| p.0), Some(-2552));
         // No screen holds the icon: the caller falls back.
         let lost = (PhysicalPosition::new(99999.0, 0.0), PhysicalSize::new(22.0, 24.0));
-        assert_eq!(popover_in_points(lost, &two_screens(), (330.0, 360.0)), None);
+        assert_eq!(popover_in_points(lost, &two_screens(), (330.0, 360.0), None), None);
+    }
+
+    /// A 1470×956-point Retina laptop (scale 2, a 37-point notch menu bar) at the origin, a 3440×1440 screen to its
+    /// right whose top is 484 points higher, and a 1920×1080 screen right of that (both scale 1), in the order tao
+    /// listed them on a real three-screen Mac (the laptop last).
+    fn laptop_and_two_externals() -> Vec<ScreenInPixels> {
+        vec![
+            ScreenInPixels {
+                origin: PhysicalPosition::new(1470, -484),
+                size: PhysicalSize::new(3440, 1440),
+                scale: 1.0,
+            },
+            ScreenInPixels {
+                origin: PhysicalPosition::new(4910, -124),
+                size: PhysicalSize::new(1920, 1080),
+                scale: 1.0,
+            },
+            ScreenInPixels { origin: PhysicalPosition::new(0, 0), size: PhysicalSize::new(2940, 1912), scale: 2.0 },
+        ]
+    }
+
+    #[test]
+    fn the_laptops_icon_opens_the_popover_on_the_laptop_not_on_a_screen_its_pixels_also_fall_on() {
+        // Point x 974 on the laptop is pixel 1948, which read as points also lies on the wide screen; but the wide
+        // screen's menu bar is at its top (-484), not at 0. The popover was drawn at (1820, 76) there.
+        let laptop = (PhysicalPosition::new(1948.0, 0.0), PhysicalSize::new(44.0, 74.0));
+        assert_eq!(
+            popover_in_points(laptop, &laptop_and_two_externals(), (330.0, 360.0), None),
+            Some((820, 39, Placement::Below))
+        );
+        let wide = (PhysicalPosition::new(4400.0, -484.0), PhysicalSize::new(22.0, 24.0));
+        assert_eq!(
+            popover_in_points(wide, &laptop_and_two_externals(), (330.0, 360.0), None),
+            Some((4246, -458, Placement::Below))
+        );
+        let right = (PhysicalPosition::new(6700.0, -124.0), PhysicalSize::new(22.0, 24.0));
+        assert_eq!(
+            popover_in_points(right, &laptop_and_two_externals(), (330.0, 360.0), None),
+            Some((6492, -98, Placement::Below))
+        );
+    }
+
+    #[test]
+    fn a_laptop_icon_reported_a_little_above_the_screen_top_still_opens_on_the_laptop() {
+        // Measured on a notched laptop: the icon's rect starts 4 pixels (2 points) above the screen, so its top-left
+        // corner is on no screen of scale 2 but lies on the wide scale-1 screen (pixel y -4 read as a point).
+        let laptop = (PhysicalPosition::new(1966.0, -4.0), PhysicalSize::new(44.0, 76.0));
+        let screens = laptop_and_two_externals();
+        assert_eq!(popover_in_points(laptop, &screens, (330.0, 666.0), None), Some((829, 38, Placement::Below)));
+        assert_eq!(
+            popover_in_points(laptop, &screens, (330.0, 666.0), Some((992.2, 16.3))),
+            Some((829, 38, Placement::Below))
+        );
+    }
+
+    /// The laptop of [`laptop_and_two_externals`] and a 2560×1440 screen (scale 1) right of it with the same top,
+    /// listed first: a laptop icon's pixels fall inside both screens' top edges.
+    fn laptop_and_top_aligned_external() -> Vec<ScreenInPixels> {
+        vec![
+            ScreenInPixels { origin: PhysicalPosition::new(1470, 0), size: PhysicalSize::new(2560, 1440), scale: 1.0 },
+            ScreenInPixels { origin: PhysicalPosition::new(0, 0), size: PhysicalSize::new(2940, 1912), scale: 2.0 },
+        ]
+    }
+
+    #[test]
+    fn where_two_screens_could_hold_the_icon_the_one_under_the_pointer_wins() {
+        let screens = laptop_and_top_aligned_external();
+        // Clicked on the laptop's menu bar (the pointer at point 980, 10).
+        let laptop = (PhysicalPosition::new(1948.0, 0.0), PhysicalSize::new(44.0, 74.0));
+        assert_eq!(
+            popover_in_points(laptop, &screens, (330.0, 360.0), Some((980.0, 10.0))),
+            Some((820, 39, Placement::Below))
+        );
+        // Clicked on the external screen's menu bar at point 2000: its pixels read on the laptop would be 1000.
+        let external = (PhysicalPosition::new(2000.0, 0.0), PhysicalSize::new(22.0, 24.0));
+        assert_eq!(
+            popover_in_points(external, &screens, (330.0, 360.0), Some((2010.0, 10.0))),
+            Some((1846, 26, Placement::Below))
+        );
     }
 
     #[test]
