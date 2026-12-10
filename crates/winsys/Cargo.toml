@@ -16,7 +16,7 @@ workspace = true
 # Windows only (the whole crate is `#![cfg(windows)]`): an empty crate on every other target. windows-sys is the
 # version Tauri already brings (no new crate in Cargo.lock), pinned exactly.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
