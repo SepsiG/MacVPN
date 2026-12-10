@@ -126,14 +126,10 @@ mod tests {
         let tries: Vec<_> = (0..6)
             .map(|_| {
                 std::thread::spawn(move || {
-                    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-                    let late = std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(300));
-                        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
-                        listener.accept().unwrap().0
-                    });
-                    let client = TcpStream::connect(("127.0.0.1", port)).unwrap();
-                    let server = late.join().unwrap();
+                    // The port is free when picked, but until the late listener binds it another thread's client
+                    // may get it as its own (ephemeral) port: then this try is repeated on a new port.
+                    let (client, server) =
+                        (0..5).find_map(|_| accepted_on_a_syn_retry()).expect("a connection accepted on a SYN retry");
                     (peer_pid(&client), peer_pid(&server))
                 })
             })
@@ -141,5 +137,23 @@ mod tests {
         for t in tries {
             assert_eq!(t.join().unwrap(), (Some(me), Some(me)));
         }
+    }
+
+    /// A loopback connection whose connect comes 300 ms before its listener (accepted on a SYN retry): the client and
+    /// the server end, or `None` when the picked port was taken in the meantime.
+    fn accepted_on_a_syn_retry() -> Option<(TcpStream, TcpStream)> {
+        let port = TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let listener = TcpListener::bind(("127.0.0.1", port)).ok()?;
+            listener.accept().ok().map(|(server, _)| server)
+        });
+        let client = TcpStream::connect(("127.0.0.1", port)).ok();
+        if client.is_none() {
+            // Release a late listener that did bind, so that its thread ends.
+            let _ = TcpStream::connect(("127.0.0.1", port));
+        }
+        let server = late.join().ok().flatten();
+        Some((client?, server?))
     }
 }
