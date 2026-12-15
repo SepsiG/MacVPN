@@ -41,6 +41,8 @@ const COMMANDS: &[&str] = &[
     "editor_remove_client_cert",
     "editor_convert_client_cert",
     "create_connection",
+    "softether_inspect",
+    "softether_create",
     "import_files",
     "answer_question",
     "export_check",

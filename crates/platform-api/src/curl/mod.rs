@@ -1,5 +1,6 @@
 //! The curl layer shared by macOS (`/usr/bin/curl`) and Windows (System32's `curl.exe`): the update check, the
-//! download ([`http`]) and the HTTPS team catalog fetch ([`catalog`]). The security logic (the redirect policy, the
+//! download ([`http`]), the HTTPS team catalog fetch ([`catalog`]) and the certificate chain of a TLS server
+//! ([`peer`], the SoftEther wizard). The security logic (the redirect policy, the
 //! canonical URLs, the size caps, the conditional GET, the token-only-to-its-origin rule, the bearer token on stdin)
 //! exists once here; a [`Curl`] flavour names what differs per OS (the executable, extra arguments, private
 //! directories). The runner (how a process is started, its environment and time limit) is the platform crate's.
@@ -9,6 +10,7 @@
 
 pub mod catalog;
 pub mod http;
+pub mod peer;
 
 use macvpn_core::l10n::{self, Arg};
 use std::io;

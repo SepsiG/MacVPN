@@ -96,6 +96,8 @@ pub trait Platform: Send + Sync {
     fn log_streams(&self) -> Arc<dyn LogStreamSpawner>;
     fn release_source(&self) -> Arc<dyn ReleaseSource>;
     fn https_catalog_fetcher(&self) -> Arc<dyn CatalogFetcher>;
+    /// Reads a TLS server's certificate chain (the SoftEther wizard): the shared curl reader over this OS' curl.
+    fn peer_certificate_reader(&self) -> Arc<dyn curl::peer::PeerCertificates>;
     fn key_store(&self) -> Arc<dyn KeyStore>;
     fn entropy(&self) -> Arc<dyn Entropy>;
     fn legacy_keychain(&self) -> Arc<dyn LegacyKeychain>;

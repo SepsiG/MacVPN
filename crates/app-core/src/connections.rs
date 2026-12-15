@@ -9,15 +9,19 @@ use crate::import_export::{self, ImportReport};
 use crate::manager::ConnectionItem;
 use crate::questions::{QuestionBroker, QuestionView};
 use crate::shared_credentials::{self, CredentialsView, ImportLink, SharedCredentials};
+use crate::softether_wizard::{self, CertApprovalView, SoftEtherError};
 use macvpn_core::certificates::{self, ConfigCertificates};
 use macvpn_core::client_cert;
 use macvpn_core::importer;
 use macvpn_core::l10n::{self, Arg};
 use macvpn_core::log::LogFilter;
 use macvpn_core::models::{Connection, NativeSettings, VPNKind, ValidationIssue, uuid_string};
+use macvpn_core::softether::{self as softether_core, SoftEtherInput};
+use macvpn_core::validators::OpenVPNValidator;
 use macvpn_core::validators::sstp::SSTPConfig;
 use macvpn_core::vault::Entropy;
 use macvpn_core::wireguard_keys::KeyLine;
+use macvpn_platform_api::curl::peer::PeerCertificates;
 use macvpn_platform_api::{AdminSteps, NativeSupport};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1136,6 +1140,77 @@ impl ConnectionsModel {
         self.deps.manager.reload();
         self.select(Some(uuid_string(&c.id)));
         Ok(c.id)
+    }
+
+    /// **Next** of **New → SoftEther…**: the form checked, the server's chain read through `reader` and summarised.
+    /// Nothing is saved. Refused while the vault is locked or OpenVPN connections cannot be added (the kind gate).
+    pub fn softether_inspect(
+        &self,
+        input: &SoftEtherInput,
+        reader: &dyn PeerCertificates,
+    ) -> Result<CertApprovalView, SoftEtherError> {
+        self.softether_allowed()?;
+        Ok(softether_wizard::inspect(input, reader, self.now_unix())?.view)
+    }
+
+    /// **Trust and Create**: the chain read again; refused with the new certificate when its leaf is not the
+    /// approved one (`approved_sha256`, colon hex). Else the OpenVPN config is saved with `user@HUB` and the
+    /// password (an empty one is not stored: asked when connecting), and the connection is selected (its editor
+    /// opens). Nothing is saved on any error.
+    pub fn softether_create(
+        &self,
+        input: &SoftEtherInput,
+        approved_sha256: &str,
+        reader: &dyn PeerCertificates,
+    ) -> Result<Uuid, SoftEtherError> {
+        self.softether_allowed()?;
+        let inspected = softether_wizard::inspect(input, reader, self.now_unix())?;
+        if !softether_wizard::same_fingerprint(&inspected.view.sha256, approved_sha256) {
+            return Err(SoftEtherError::Changed {
+                view: Box::new(inspected.view),
+                message: softether_wizard::changed_message(),
+            });
+        }
+        let config = softether_core::openvpn_config(&inspected.input, &inspected.chain);
+        if !OpenVPNValidator.validate_text(&config).is_empty() {
+            return Err(SoftEtherError::text(softether_wizard::invalid_config_message()));
+        }
+        let input = inspected.input;
+        let user = softether_core::vpn_user_name(&input.user, &input.hub);
+        let c = Connection::new(input.name, VPNKind::Openvpn);
+        self.deps.store.save(&c, Some(&config)).map_err(|e| SoftEtherError::text(e.to_string()))?;
+        let writer = &self.deps.secret_writer;
+        let stored = writer.try_set(&user, &c.id, SecretField::Username).and_then(|()| {
+            if input.password.is_empty() {
+                Ok(())
+            } else {
+                writer.try_set(&input.password, &c.id, SecretField::Password)
+            }
+        });
+        if stored.is_err() {
+            // Nothing stays of a connection that could not get its sign-in (the reason is logged by the writer).
+            writer.delete_all(&c.id);
+            // Best effort: a failed delete leaves only the config, without secrets, which the user can delete.
+            let _ = self.deps.store.delete(&c.id);
+            return Err(SoftEtherError::text(softether_wizard::secrets_not_saved_message()));
+        }
+        self.deps.manager.reload();
+        self.select(Some(uuid_string(&c.id)));
+        Ok(c.id)
+    }
+
+    /// The vault is open and OpenVPN connections can be added.
+    fn softether_allowed(&self) -> Result<(), SoftEtherError> {
+        self.unlocked().map_err(SoftEtherError::text)?;
+        match self.unavailable(VPNKind::Openvpn) {
+            Some(reason) => Err(SoftEtherError::text(reason)),
+            None => Ok(()),
+        }
+    }
+
+    /// The editors' clock, in Unix seconds.
+    fn now_unix(&self) -> i64 {
+        self.deps.clock.now().time_interval_since_1970() as i64
     }
 
     /// **Make an L2TP/IPsec Copy** of a Cisco IPsec connection (WinVPN: Windows has no Cisco IPsec client; option

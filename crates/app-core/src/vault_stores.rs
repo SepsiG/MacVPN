@@ -371,21 +371,27 @@ impl VaultSecrets {
 
     /// A write that failed: logged by kind only, never with a value.
     fn write(&self, what: &str, f: impl FnOnce(&mut Vault) -> Result<(), VaultError>) {
-        if legacy_mode(&self.vault) {
-            self.vault.log(&format!("{what} not saved: the old storage is read-only until the migration succeeds"));
-            return;
-        }
-        if let Err(e) = self.vault.with(f) {
-            let reason = match e {
-                VaultError::Locked => "the vault is locked".to_string(),
-                VaultError::NewerSchema { .. } => "the vault was saved by a newer MacVPN".to_string(),
-                VaultError::Constraint(_) => "the value was refused".to_string(),
-                VaultError::LinkedToCredential => "the item uses a shared credential".to_string(),
-                VaultError::CatalogManaged => "a team catalog provides it".to_string(),
-                _ => "vault error".to_string(),
-            };
-            self.vault.log(&format!("{what} not saved: {reason}"));
-        }
+        // The failure is logged by `try_write`; these callers go on without the value.
+        let _ = self.try_write(what, f);
+    }
+
+    /// [`Self::write`] that also returns the logged reason (English, never the value).
+    fn try_write(&self, what: &str, f: impl FnOnce(&mut Vault) -> Result<(), VaultError>) -> Result<(), String> {
+        let reason = if legacy_mode(&self.vault) {
+            "the old storage is read-only until the migration succeeds"
+        } else {
+            match self.vault.with(f) {
+                Ok(()) => return Ok(()),
+                Err(VaultError::Locked) => "the vault is locked",
+                Err(VaultError::NewerSchema { .. }) => "the vault was saved by a newer MacVPN",
+                Err(VaultError::Constraint(_)) => "the value was refused",
+                Err(VaultError::LinkedToCredential) => "the item uses a shared credential",
+                Err(VaultError::CatalogManaged) => "a team catalog provides it",
+                Err(_) => "vault error",
+            }
+        };
+        self.vault.log(&format!("{what} not saved: {reason}"));
+        Err(reason.to_string())
     }
 }
 
@@ -464,6 +470,12 @@ impl SecretWriter for VaultSecrets {
     fn set(&self, value: &str, id: &Uuid, field: SecretField) {
         let item = uuid_string(id);
         self.write("a secret was", |v| v.set_item_secret(&item, field, value));
+    }
+
+    /// [`Self::set`], with the logged reason when nothing was stored.
+    fn try_set(&self, value: &str, id: &Uuid, field: SecretField) -> Result<(), String> {
+        let item = uuid_string(id);
+        self.try_write("a secret was", |v| v.set_item_secret(&item, field, value))
     }
 
     /// A linked item's username or password goes to its credential (an empty value is ignored there); every

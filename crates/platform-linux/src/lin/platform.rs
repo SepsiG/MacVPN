@@ -282,6 +282,11 @@ impl Platform for LinPlatform {
         Arc::new(curl_runner::catalog_fetcher())
     }
 
+    /// `/usr/bin/curl` (also in the sandbox: the user typed the server).
+    fn peer_certificate_reader(&self) -> Arc<dyn macvpn_platform_api::curl::peer::PeerCertificates> {
+        Arc::new(curl_runner::peer_certificates())
+    }
+
     /// The sandbox's memory store; else the user's Secret Service (gnome-keyring).
     fn key_store(&self) -> Arc<dyn KeyStore> {
         match &self.sandbox {

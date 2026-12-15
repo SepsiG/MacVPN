@@ -12,6 +12,7 @@ A WinVPN a [MacVPN](user-guide.hu.md) windowsos változata: a tálca értesíté
 
 ## Újdonságok a 2.1-ben
 
+- **SoftEther-szerverek** (2.1.21): az **Új → SoftEther…** a szerver nevéből, portjából, a HUB-ból, a felhasználónévből és a jelszóból OpenVPN-kapcsolatot hoz létre egy SoftEther VPN Serverhez, miután ellenőrizted a szervertanúsítvány ujjlenyomatát. Lásd [3.11](#311-softether-szerverek).
 - **Nyelvválasztás** (2.1.3): a **Beállítások → Nyelv** pontban **Rendszer szerint**, **English** vagy **Magyar** választható, azonnal, újraindítás nélkül. Lásd a fenti, nyelvről szóló megjegyzést.
 - **Kapcsolatonkénti DNS-beállítások** (2.1.15): az OpenVPN-, WireGuard- és SSTP-kapcsolatoknak van egy **DNS** részük **Automatikus (ajánlott)**, **Teljes**, **Célzott** és **Szigorú** móddal, saját DNS-szerverekkel és tartományokkal. Lásd [5.6](#56-dns-kapcsolat-közben).
 - **Felügyelt konfigurációk** (2.1.17): a rendszergazdák a `C:\ProgramData\WinVPN-Managed\` mappán át osztanak ki konfigurációkat; ezek egy csak olvasható **Felügyelt** mappában jelennek meg. Lásd [17.](#17-felügyelt-konfigurációk-rendszergazdáknak)
@@ -55,7 +56,7 @@ A 2.0 az első WinVPN, amely csatlakozni is tud. A MacVPN 2.0 minden funkciója 
 
 1. [Telepítés](#1-telepítés) ([A WinVPN szolgáltatás](#13-a-winvpn-szolgáltatás), [OpenVPN Community](#14-openvpn-community), [A WireGuard és a Windows VPN-kliens](#15-a-wireguard-és-a-windows-vpn-kliens), [Hol tárolja a WinVPN az adataidat](#16-hol-tárolja-a-winvpn-az-adataidat))
 2. [Első indítás és a Rendszerállapot ablak](#2-első-indítás-és-a-rendszerállapot-ablak) ([Megjelenés](#22-megjelenés), [Értesítések](#23-értesítések), [Hiányzó VPN-motorok](#24-hiányzó-vpn-motorok), [Az OpenVPN és a WireGuard frissítése](#25-az-openvpn-és-a-wireguard-frissítése))
-3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként) ([Rendszer VPN-ek](#35-rendszer-vpn-ek-a-saját-windows-vpn-jeid), [Rendszergazdai lépések](#37-rendszergazdai-lépések-a-natív-vpn-ekhez), [Hol vannak a natív VPN-ek](#38-hol-tárolja-a-winvpn-a-natív-vpn-eket))
+3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként) ([Rendszer VPN-ek](#35-rendszer-vpn-ek-a-saját-windows-vpn-jeid), [Rendszergazdai lépések](#37-rendszergazdai-lépések-a-natív-vpn-ekhez), [Hol vannak a natív VPN-ek](#38-hol-tárolja-a-winvpn-a-natív-vpn-eket), [SoftEther-szerverek](#311-softether-szerverek))
 4. [Import és export](#4-import-és-export) ([VPN-fájlok megnyitása a Fájlkezelőből](#41-vpn-fájlok-megnyitása-a-fájlkezelőből))
 5. [Csatlakozás](#5-csatlakozás) ([Sorrend](#51-a-kapcsolatok-sorrendje), [MFA](#52-többfaktoros-hitelesítés-mfa), [Hitelesítő adatok bekérése](#53-hitelesítő-adatok-bekérése-csatlakozáskor), [Párosított appok](#54-párosított-appok-vezérlő-api), [Automatikus újracsatlakozás](#55-automatikus-újracsatlakozás), [DNS](#56-dns-kapcsolat-közben), [Kilépés és kijelentkezés](#57-kilépés-kijelentkezés-és-alvó-állapot))
 6. [Debug mód és a napló](#6-debug-mód-és-a-napló)
@@ -206,7 +207,7 @@ Ha egy kapcsolat motorja nem használható, a kapcsolat a listában marad, kisz�
 Kapcsolatot a **Kapcsolatok** ablakban veszel fel. Megnyitása: popover → **Kapcsolatok kezelése…** vagy **Új kapcsolat / Import…**.
 
 - Bal oldalt a lista: a kapcsolataid és a Windows VPN-jeid (rendszer VPN-ek, lásd [3.5](#35-rendszer-vpn-ek-a-saját-windows-vpn-jeid)) egy fában a mappáiddal együtt, minden mappában a kitűzöttek felül (lásd [5.1](#51-a-kapcsolatok-sorrendje) és [12.](#12-mappák-és-színek)). A lista alatt a **Hitelesítő adatok** (lásd [13.](#13-közös-hitelesítő-adatok)), a **Párosított appok** (lásd [5.4](#54-párosított-appok-vezérlő-api)), a **Csapatkatalógusok** és a **Közzététel** (lásd [16.](#16-csapatkatalógusok)) található.
-- Az eszköztár **Új** (+) menüjéből választhatsz típust (OpenVPN, WireGuard, IKEv2, SSTP, L2TP; a **Cisco IPsec**-et Windowson nem kínálja), **Új mappa** vagy **Import fájlból…** pontot. Ugyanitt van a **Teljes biztonsági mentés…** és a **Visszaállítás biztonsági mentésből…** is (lásd [14.](#14-biztonsági-mentés-és-visszaállítás)). Az új kapcsolat sablonnal és „Új OpenVPN”-hez hasonló névvel indul; a névmezőben átnevezheted.
+- Az eszköztár **Új** (+) menüjéből választhatsz típust (OpenVPN, WireGuard, IKEv2, SSTP, L2TP; a **Cisco IPsec**-et Windowson nem kínálja), **SoftEther…** (lásd [3.11](#311-softether-szerverek)), **Új mappa** vagy **Import fájlból…** pontot. Ugyanitt van a **Teljes biztonsági mentés…** és a **Visszaállítás biztonsági mentésből…** is (lásd [14.](#14-biztonsági-mentés-és-visszaállítás)). Az új kapcsolat sablonnal és „Új OpenVPN”-hez hasonló névvel indul; a névmezőben átnevezheted.
 - A kijelölt kapcsolat fejlécében van a **Csatlakozás** / **Bontás**, a **Csatlakozás debug módban**, az export ikon és a törlés ikon (**Törlés**, megerősítéssel). Alatta két fül: **Beállítások** és **Napló**.
 
 A szöveges típusoknál (OpenVPN, WireGuard, IKEv2) monospace szerkesztő van. A **Mentés** (Ctrl+S) előbb ellenőrzi a configot. Ha hibát talál, a szerkesztő alatt pirosan, sorszámmal sorolja fel őket (például `3. sor: Tiltott direktíva: up – töröld vagy tedd megjegyzésbe (#) a sort`), és a mentés nem történik meg. A kockázatos OpenVPN beállítások már gépelés közben megjelennek egy sárga panelen (lásd [3.1](#31-openvpn)). A jelszavak külön mezőkben vannak, a **Hitelesítés** részben. Ezek a WinVPN titkosított széfjébe kerülnek, nem a configba. Ahol a kapcsolat felhasználónévvel és jelszóval jelentkezik be, a **Jelszó forrása** választóval a **Saját felhasználónév és jelszó** és egy közös hitelesítő adat között választhatsz (lásd [13.](#13-közös-hitelesítő-adatok)).
@@ -348,6 +349,31 @@ A config alatti **Tanúsítványok** doboz a kapcsolat tanúsítványait sorolja
 Minden tanúsítványnál látszik a **Tulajdonos**, a **Kibocsátó**, az **Érvényes ettől** / **Érvényes eddig**, a **Kulcstípus**, a **Sorozatszám**, az **SHA-256 ujjlenyomat** (**Másolás** gombbal) és a helye (**Forrás**). A **PEM másolása** magát a tanúsítványt másolja. A tanúsítvány nyilvános, ezért mindkettő a szokásos vágólapra kerül: az ujjlenyomatot vagy a PEM-et küldd el a rendszergazdának, ha megkérdezi, melyik tanúsítványod van. Privát kulcs itt sosem látszik.
 
 A 30 napon belül lejáró tanúsítványnál **12 nap múlva lejár** (sárga), a lejártnál **Lejárt** (piros) áll. Ilyenkor a kapcsolat sora és fejléce is jelzi: **A tanúsítvány 12 nap múlva lejár** vagy **A tanúsítvány lejárt**. A lejárt tanúsítvány gyakori oka a `TLS handshake failed` hibának: kérj újat a rendszergazdától. A WinVPN nem ellenőrzi a tanúsítvány aláírását és láncát; ezt a VPN-eszköz teszi meg csatlakozáskor.
+
+### 3.11 SoftEther-szerverek
+
+A SoftEther VPN Server a szokásos portján TCP-n OpenVPN-klienseket is fogad, ezért a WinVPN szokásos OpenVPN-kapcsolatként csatlakozik hozzá. Csak az OpenVPN-protokollt használja: a SoftEther saját protokollja, az SSTP és az L2TP/IPsec nem része ennek a varázslónak. Csak arra van szükséged, amit a szerver rendszergazdája megad: a szerver **nevére** (vagy IP-címére), a **portra** (5555, ha nem mondtak mást; a 443, a 992 és az 1194 is működik, ha a szerver azon is figyel), a **HUB**-ra (virtuális hub), a **felhasználónevedre** és a **jelszavadra**. A szerveren be kell legyen kapcsolva az OpenVPN-funkció (alapból be van).
+
+1. **Új → SoftEther…** (a menüben a típusok után, amikor OpenVPN-kapcsolatot fel lehet venni).
+2. Töltsd ki az űrlapot, például **Szerver neve vagy IP-címe** `vpn.example.com`, **Port** `5555`, **HUB** `VPN`, **Felhasználónév** `alice`:
+   - A **Név** maradhat üresen: ilyenkor a szerver neve lesz.
+   - **Szerver neve vagy IP-címe**: az elején és a végén álló szóközöket elhagyja. Az ékezetes (nemzetközi) nevet `xn--` alakban írd be. A csak számokból (vagy `0x` hexa számokból) álló név, amely nem IPv4-cím, például `192.0.2` vagy `0xc0.0.2.1`, nem fogadható el, mert a rendszer címként olvasná.
+   - **Felhasználónév**: `@HUB` **nélkül**, a varázsló hozzáteszi (`alice@VPN`). A felhasználónév a `@HUB` résszel együtt legfeljebb 255 bájt lehet.
+   - **Jelszó**: ha minden csatlakozáskor meg akarod adni, hagyd üresen. Legfeljebb 255 bájt, vezérlőkarakter nélkül.
+3. A **Tovább** beolvassa a szerver tanúsítványát (néhány másodperc; a **Mégse** leállítja). Ha a név vagy a port rossz, az űrlap megmondja, és megtartja, amit beírtál: a szerver neve nem található, ezen a porton semmi nem válaszol, a porton nem TLS-szerver fut, vagy a szerver nem válaszolt időben.
+4. Ellenőrizd a tanúsítványt: tulajdonos, kiállító, érvényesség és a **SHA-256 ujjlenyomat**. A SoftEther-szervernek általában **saját aláírású** tanúsítványa van, amelyért más nem kezeskedik: egyeztesd az ujjlenyomatot azzal, amelyet a rendszergazdád ad (a SoftEther Server Managerben: **Encryption and Network** → a szervertanúsítvány **Show** gombja). A varázsló akkor is figyelmeztet, ha a tanúsítványt nem a beírt névre állították ki, vagy lejárt (vagy még nem érvényes). A **Vissza** az értékeiddel együtt visszavisz az űrlapra.
+5. Az **Elfogadás és létrehozás** egy szokásos OpenVPN-kapcsolatot ment, és megnyitja a szerkesztőben. A felhasználónév `alice@VPN` alakban, a jelszó (ha beírtad) a széfben tárolódik. Ha a szerver tanúsítványa a **Tovább** óta megváltozott, semmi nem mentődik: a varázsló az új tanúsítványt mutatja ezzel: **A szerver tanúsítványa megváltozott, mióta ellenőrizted. Nézd meg az újat.** Ellenőrizd újra, mielőtt az **Elfogadás és létrehozás** gombra kattintasz.
+
+**Melyik tanúsítványban bízik meg a kapcsolat.**
+
+- **Saját aláírású** tanúsítványnál (ez a szokásos): **pontosan ebben a tanúsítványban**. A konfigurációban `<ca>`-ként szerepel.
+- **CA** által kiállított tanúsítványnál: a szerver által küldött legfelső tanúsítványban (`<ca>`-ként), a szerver nevének ellenőrzésével együtt (`verify-x509-name`). A varázsló ezt csak akkor fogadja el, ha a tanúsítvány köznapi neve (CN) a beírt szervernév; különben megáll ezzel: **A szerver tanúsítványát egy CA állította ki, de a köznapi neve (CN) nem ez a szervernév, ezért a kapcsolat nem köthető minden rendszeren ehhez a szerverhez. Írj helyette kézzel OpenVPN-konfigurációt.** Akkor is megáll, ha a szerver csak a saját tanúsítványát küldi, a CA-t nem (**A szerver nem küldte el a CA-tanúsítványát, ezért a kapcsolat nem állítható be automatikusan. Írj helyette kézzel OpenVPN-konfigurációt.**). Mindkét esetben kérj `.ovpn` fájlt a rendszergazdától, vagy írd meg magad a konfigurációt (lásd [3.1](#31-openvpn)). Ha a szerver egy köztes CA-t küld, de a gyökeret nem, a csatlakozás `unable to get local issuer certificate` naplósorral meghiúsulhat: ilyenkor a teljes CA-láncot tartalmazó OpenVPN-konfigurációt használj.
+
+A konfiguráció első sora `# SoftEther: vpn.example.com:5555 HUB VPN`, és TCP-t használ (`proto tcp-client`). Az AES-GCM mellett az AES-128-CBC titkosítást is felajánlja `auth SHA1`-gyel, amelyet a titkosítás-egyeztetés nélküli régebbi SoftEther-szerverek használnak (`data-ciphers-fallback AES-128-CBC`); az újabb szerverek az AES-GCM-et választják.
+
+A régebbi SoftEther-szerverek AES-128-CBC titkosítást használnak, ezért a kapcsolat a DCO helyett a TAP-Windows6 meghajtón fut (lásd [1.4](#14-openvpn-community)). Ez így rendben van.
+
+**Ha a szerver tanúsítványa megváltozik.** A csatlakozás nem sikerül, a WinVPN nem próbálja újra, és az értesítés ezt mondja: **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. Egyeztess a szerver rendszergazdájával, majd hozd létre újra a kapcsolatot.** Így tégy: egyeztesd az új ujjlenyomatot a rendszergazdával, töröld a kapcsolatot, és futtasd újra az **Új → SoftEther…** varázslót.
 
 ## 4. Import és export
 
@@ -711,6 +737,7 @@ Egy megszakadásról vagy sikertelen csatlakozásról szóló értesítés (lás
 | **A szerver befejezte a munkamenetet. Kattints az újra-bejelentkezéshez.** (a 2.1.14-től) | `[mgmt] the server ended the session: a new sign-in is needed` (OpenVPN: a szerver egy futó munkamenetet `AUTH_FAILED`-del zárt le, például egy néhány óra után lejáró bejelentkezést; az előtte álló `[mgmt] the server says: …` sor a szerver saját üzenete) | nem próbálja: kattints az értesítésre, és újra csatlakozik; előjön a bejelentkező vagy kódbekérő ablak |
 | **A szerver elutasította a bejelentkezést.** | `AUTH_FAILED`, `Windows error 691:`, `Windows error 13801:` | nem próbálja |
 | **Egy tanúsítványt nem fogadott el a kapcsolat.** | `VERIFY ERROR`, `certificate verify failed`, `Windows error 13806:`, `Windows error 0x800B0109:`, `0x80092013:`, `0x800B010F:` | nem próbálja |
+| **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. Egyeztess a szerver rendszergazdájával, majd hozd létre újra a kapcsolatot.** (a 2.1.21-től) | ugyanezek a sorok egy **Új → SoftEther…** varázslóval létrehozott kapcsolatnál (a konfigurációja `# SoftEther:` sorral kezdődik; lásd [3.11](#311-softether-szerverek)) | nem próbálja |
 | **Megszakadt a hálózati kapcsolat.** | `Network is unreachable`, `No route to host` | megpróbálja |
 
 Minden más esetben **Kattints a naplóért.** áll ott (sikertelen csatlakozásnál **Részletek a WinVPN-ben**). Az ok csak útmutatás: a fenti szakaszok minden hibát részletesen leírnak.

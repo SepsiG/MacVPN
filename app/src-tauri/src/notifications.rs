@@ -12,6 +12,7 @@ use macvpn_app_core::notify::{self, ClickAction, NotificationContent};
 use macvpn_app_core::prompt::PromptView;
 use macvpn_core::log::LogTailer;
 use macvpn_core::models::{ConnectionState, parse_uuid, uuid_string};
+use macvpn_core::softether::is_softether_config;
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError};
 use tauri::{AppHandle, Manager};
@@ -60,12 +61,15 @@ fn post(content: &NotificationContent) {
 }
 
 /// The category of the connection's current log (its last 256 KiB, the tailer's first window), for a failure's
-/// reason in plain words. Reads a file or asks the service: never on the manager's thread.
+/// reason in plain words; a certificate failure of a SoftEther wizard connection gets its own reason (its stored
+/// config is read only then, wiped after the check). Reads a file or asks the service: never on the manager's thread.
 pub fn classify(state: &AppState, key: &str) -> FailureKind {
     let Some(id) = parse_uuid(key) else { return FailureKind::Unknown };
     let Some(source) = state.helper.log_source(&id) else { return FailureKind::Unknown };
     let lines = LogTailer::with_source(source).read_new();
-    failure_reason::classify(&lines)
+    failure_reason::classify_with(&lines, || {
+        state.connections.deps().store.load_config_wiped(&id).is_ok_and(|config| is_softether_config(&config))
+    })
 }
 
 /// The "Connection Notifications" switch, where notifications can be posted at all.

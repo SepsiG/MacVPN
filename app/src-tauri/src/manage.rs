@@ -11,9 +11,11 @@ use macvpn_app_core::import_export::{self, ExportWarning, ImportReport};
 use macvpn_app_core::logs::{self, LogChunk, LogFeed};
 use macvpn_app_core::manager::PrelogonEntry;
 use macvpn_app_core::quit::QuitStep;
+use macvpn_app_core::softether_wizard::{CertApprovalView, SoftEtherError};
 use macvpn_app_core::updates::Notice;
 use macvpn_core::l10n::{self, Arg};
 use macvpn_core::models::{Connection, VPNKind, uuid_string};
+use macvpn_core::softether::SoftEtherInput;
 use macvpn_core::wireguard_keys::KeyLine;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -279,6 +281,51 @@ pub async fn create_connection(state: Shared<'_>, kind: String) -> Result<(), St
     let kind = parse_kind(&kind)?;
     let shared = state.inner().clone();
     blocking(move || shared.connections.create(kind).map(|_| ())).await?
+}
+
+/// **Next** of **New → SoftEther…**: the form checked per field, the server's certificate read (one curl run, at
+/// most 15 s, off the UI thread) and summarised for the approval. Nothing is saved.
+#[tauri::command]
+pub async fn softether_inspect(
+    window: Window,
+    state: Shared<'_>,
+    input: SoftEtherInput,
+) -> Result<CertApprovalView, SoftEtherError> {
+    crate::guard::only(&window, "softether_inspect", MANAGE_WINDOW).map_err(SoftEtherError::text)?;
+    let shared = state.inner().clone();
+    let reader = crate::platform::get().peer_certificate_reader();
+    blocking(move || shared.connections.softether_inspect(&input, reader.as_ref()))
+        .await
+        .map_err(SoftEtherError::text)?
+}
+
+/// The longest fingerprint text accepted (SHA-256 colon hex is 95 characters).
+const MAX_FINGERPRINT_BYTES: usize = 128;
+const _: () = assert!(MAX_FINGERPRINT_BYTES >= 95);
+
+/// The approved fingerprint as sent, or the guard's refusal when it is longer than any fingerprint (only a tampered
+/// call sends one: the UI passes back what `softether_inspect` returned).
+fn approved_fingerprint(sha256: String) -> Result<String, SoftEtherError> {
+    if sha256.len() > MAX_FINGERPRINT_BYTES { Err(SoftEtherError::text(crate::guard::REFUSED)) } else { Ok(sha256) }
+}
+
+/// **Trust and Create**: the certificate read again and compared with the approved fingerprint; the OpenVPN
+/// connection saved with its user name and password and selected. A changed certificate comes back for a new
+/// approval.
+#[tauri::command]
+pub async fn softether_create(
+    window: Window,
+    state: Shared<'_>,
+    input: SoftEtherInput,
+    approved_sha256: String,
+) -> Result<(), SoftEtherError> {
+    crate::guard::only(&window, "softether_create", MANAGE_WINDOW).map_err(SoftEtherError::text)?;
+    let approved_sha256 = approved_fingerprint(approved_sha256)?;
+    let shared = state.inner().clone();
+    let reader = crate::platform::get().peer_certificate_reader();
+    blocking(move || shared.connections.softether_create(&input, &approved_sha256, reader.as_ref()).map(|_| ()))
+        .await
+        .map_err(SoftEtherError::text)?
 }
 
 /// An import's alert: "Import" / "Import Error" and the lines.
@@ -569,6 +616,26 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_softether_form_is_strict_json() {
+        let ok = r#"{"name":"","host":"vpn.example.com","port":5555,"hub":"SALES","user":"alice","password":""}"#;
+        assert!(serde_json::from_str::<SoftEtherInput>(ok).is_ok());
+        let extra =
+            r#"{"name":"","host":"vpn.example.com","port":5555,"hub":"SALES","user":"alice","password":"","path":"/"}"#;
+        assert!(serde_json::from_str::<SoftEtherInput>(extra).is_err());
+    }
+
+    #[test]
+    fn an_oversized_fingerprint_is_refused_as_a_tampered_call() {
+        let sha256 = "AB:".repeat(31) + "CD";
+        assert_eq!(approved_fingerprint(sha256.clone()), Ok(sha256));
+        assert_eq!(approved_fingerprint("A".repeat(MAX_FINGERPRINT_BYTES)).map(|f| f.len()), Ok(MAX_FINGERPRINT_BYTES));
+        assert_eq!(
+            approved_fingerprint("A".repeat(MAX_FINGERPRINT_BYTES + 1)),
+            Err(SoftEtherError::text(crate::guard::REFUSED))
+        );
+    }
 
     #[test]
     fn the_prelogon_row_is_found_by_its_id_in_any_case() {

@@ -6,7 +6,8 @@
 #               one group retyped; the seeded data moves into the vault and the old files are deleted;
 #   manage.js – the Connections window (risky panel, acknowledgement, unsaved-changes question, Log tab with its
 #               time filter and Clear Log…, SSTP and
-#               native forms, stored secrets never shown, the New menu, a context menu at the window's corners and
+#               native forms, stored secrets never shown, the New menu (New → SoftEther…: the wizard's empty-form
+#               errors without a certificate read, Cancel, Escape), a context menu at the window's corners and
 #               its colour picker inside the window, the search – typed without the accents' care, by an OpenVPN
 #               and a native server and by type, Up / Down and Return, the empty result and its Clear, Escape bringing every row back, Cmd+F –,
 #               New and Delete, a new WireGuard connection's Generate Key Pair with its public key and the

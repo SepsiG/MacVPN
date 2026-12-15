@@ -32,6 +32,7 @@ Rövid, lépésenkénti leírások a MacVPN 2.1-hez. A részletek a [felhasznál
 24. [Csatlakozás UniFi, pfSense vagy OPNsense VPN-hez](#24-csatlakozás-unifi-pfsense-vagy-opnsense-vpn-hez)
 25. [Hogyan használja egy kapcsolat a DNS-t](#25-hogyan-használja-egy-kapcsolat-a-dns-t)
 26. [Konfigurációk kiosztása minden Macre (felügyelt konfigurációk, rendszergazdáknak)](#26-konfigurációk-kiosztása-minden-macre-felügyelt-konfigurációk-rendszergazdáknak)
+27. [Csatlakozás SoftEther VPN Serverhez](#27-csatlakozás-softether-vpn-serverhez)
 
 ---
 
@@ -551,3 +552,14 @@ A rendszergazda a már használt eszközeivel (Jamf Pro, Munki, egy script) oszt
 A felhasználók a kapcsolatokat a **Felügyelt** mappában látják, **Felügyelt** jelvénnyel. A szokásos módon csatlakoznak; a felhasználónevet és a jelszót a MacVPN az első csatlakozáskor kéri, a **Mentés a széfbe** pedig megőrzi. A **Kapcsolatok** ablak → **Csapatkatalógusok** → **Felügyelt konfigurációk** kártya mutatja a mappa állapotát, a legutóbbi szinkronizálást és a kihagyott fájlokat; a **Szinkronizálás most** azonnal beolvassa a mappát.
 
 Részletek: [útmutató, 17.](user-guide.hu.md#17-felügyelt-konfigurációk-rendszergazdáknak)
+
+## 27. Csatlakozás SoftEther VPN Serverhez
+
+A szervernek a portján TCP-n OpenVPN-t kell fogadnia (a SoftEther OpenVPN-funkciója, alapból be van kapcsolva; a port általában 5555). Csak az OpenVPN-t használja, a SoftEther saját protokollját, az SSTP-t és az L2TP-t nem.
+
+1. Kérd el a szerver rendszergazdájától a szerver nevét, a portot (általában 5555), a HUB-ot, a felhasználóneved és a jelszavad, valamint a szervertanúsítvány SHA-256 ujjlenyomatát.
+2. **Új → SoftEther…**, töltsd ki az űrlapot (például `vpn.example.com`, `5555`, HUB `VPN`, felhasználónév `alice`, `@HUB` nélkül; ha minden csatlakozáskor meg akarod adni a jelszót, hagyd üresen), **Tovább**.
+3. Hasonlítsd össze a látott ujjlenyomatot a rendszergazdáéval. Csak ha egyezik: **Elfogadás és létrehozás**. A kapcsolat `alice@VPN` felhasználónévvel mentődik.
+4. Csatlakozz, mint bármelyik kapcsolattal. Ha később ezt írja: **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. …**, egyeztesd az új ujjlenyomatot a rendszergazdával, töröld a kapcsolatot, és hozd létre újra.
+
+Ha a varázsló azt írja, hogy a tanúsítványt egy CA állította ki, de a CN-je nem ez a szervernév, vagy hogy a szerver nem küldte el a CA-tanúsítványát, a kapcsolatot nem tudja beállítani: kérj helyette `.ovpn` fájlt a rendszergazdától. Bővebben: [útmutató, 3.8](user-guide.hu.md#38-softether-szerverek).

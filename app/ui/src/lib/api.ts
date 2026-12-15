@@ -498,6 +498,38 @@ export interface CaConfirmView {
   warning: string;
 }
 
+/// **New → SoftEther…**: the form as the backend checks it (core `softether::SoftEtherInput`).
+export interface SoftEtherInput {
+  /// Empty: the host.
+  name: string;
+  host: string;
+  port: number;
+  hub: string;
+  /// Without @HUB.
+  user: string;
+  /// Empty: asked when connecting.
+  password: string;
+}
+
+export type SoftEtherFieldName = 'name' | 'host' | 'port' | 'hub' | 'user' | 'password';
+
+/// The approval step: the server certificate (validity in Unix seconds, SHA-256 as upper-case colon hex) and the
+/// warnings (already in the UI language).
+export interface CertApprovalView {
+  subject: string;
+  issuer: string;
+  notBefore: number;
+  notAfter: number;
+  sha256: string;
+  warnings: string[];
+}
+
+/// Why a wizard step did not go on (app-core `SoftEtherError`).
+export type SoftEtherError =
+  | { type: 'invalid'; fields: { field: SoftEtherFieldName; message: string }[] }
+  | { type: 'message'; message: string }
+  | { type: 'changed'; view: CertApprovalView; message: string };
+
 export interface Report {
   title: string;
   message: string;
@@ -758,6 +790,11 @@ export const api = {
   /// LinVPN: the waiting PKCS#12 file's password (`null` cancels that import).
   editorConvertClientCert: (id: string, password: string | null) => invoke<EditorView>('editor_convert_client_cert', { id, password }),
   createConnection: (kind: Kind) => invoke<void>('create_connection', { kind }),
+  /// **Next** of the SoftEther wizard: rejects with a `SoftEtherError`.
+  softetherInspect: (input: SoftEtherInput) => invoke<CertApprovalView>('softether_inspect', { input }),
+  /// **Trust and Create**: the connection is saved and selected; rejects with a `SoftEtherError`.
+  softetherCreate: (input: SoftEtherInput, approvedSha256: string) =>
+    invoke<void>('softether_create', { input, approvedSha256 }),
   importFiles: () => invoke<Report | null>('import_files'),
   /// Files opened from Finder: their outcome, once.
   takeOpenedFiles: () => invoke<OpenedFiles>('open_files_take'),

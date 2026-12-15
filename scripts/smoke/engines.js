@@ -4,7 +4,8 @@
 //   menu   – in the menu popover: the row is greyed, its status says "Not installed: …", its switch is disabled, and
 //            its "System Status" link is clicked (the driver checks that the window opens);
 //   new    – in the Connections window: the list row is greyed with the same text and its link, the New menu's kinds
-//            (above its separator) are the view model's, without this one;
+//            (above its separator, the items with a kind; **SoftEther…** follows them while OpenVPN is offered) are the
+//            view model's, without this one;
 //   import – the report of a file of that kind opened from Finder / Explorer names the refusal; OK closes it;
 //   after  – in the popover, the engine installed: the row is normal (no link, the switch enabled).
 // Each phase writes `ENGINES <phase> OK` / `… FAILED <checks>` into the result connection's name.
@@ -44,13 +45,16 @@
       checks.listLink = !!item?.querySelector('.setup-link');
       checks.kinds = vm.manage.kinds.length > 0 && vm.manage.kinds.every((k) => k.value !== S.kind);
       document.querySelector('.sidebar button.new')?.click();
-      // The kinds are the items above the separator (New Folder, Import… and the rest follow it).
+      // The kinds are the items with a kind above the separator (SoftEther… follows them while OpenVPN is offered;
+      // New Folder, Import… and the rest follow the separator).
       const menu = await waitFor(() => document.querySelector('.sidebar .menu'));
       const kindItems = [];
       for (const el of menu?.children ?? []) {
         if (el.tagName === 'HR') break;
-        if (el.getAttribute('role') === 'menuitem') kindItems.push(el);
+        if (el.getAttribute('role') === 'menuitem' && el.dataset.kind) kindItems.push(el);
       }
+      const softEther = !!menu?.querySelector('[data-action=softether]');
+      checks.menuSoftEther = softEther === vm.manage.kinds.some((k) => k.value === 'openvpn');
       const titles = kindItems.map((b) => b.textContent.trim());
       checks.menu = titles.length === vm.manage.kinds.length && vm.manage.kinds.every((k) => titles.includes(k.title));
       checks.menuWithout = !!row && !titles.includes(row.typeLabel);

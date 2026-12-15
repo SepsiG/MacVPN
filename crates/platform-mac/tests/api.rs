@@ -356,3 +356,13 @@ fn the_transport_accepts_and_identifies_a_client() {
     drop(endpoint);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The SoftEther wizard's reader is the shared curl reader: a host that fails the wizard's rules is refused before
+/// curl runs (so this test starts no process).
+#[test]
+fn the_certificate_reader_refuses_an_invalid_host_without_running_curl() {
+    use macvpn_platform_api::curl::peer::PeerCertError;
+    let reader = MacPlatform::new(true).peer_certificate_reader();
+    assert_eq!(reader.peer_certificates("https://vpn.example.com", 5555), Err(PeerCertError::InvalidHost));
+    assert_eq!(reader.peer_certificates("vpn.example.com", 0), Err(PeerCertError::InvalidHost));
+}

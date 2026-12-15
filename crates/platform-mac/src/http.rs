@@ -5,9 +5,11 @@
 
 use crate::command::{CommandRunner, ProcessCommandRunner};
 use crate::temp_dir::{make_private_temp_directory, temporary_directory};
+use macvpn_core::x509::MAX_PEM_BYTES;
 use macvpn_platform_api::curl::Curl;
 use macvpn_platform_api::curl::http::{self as shared, RESOURCE_TIMEOUT};
 pub use macvpn_platform_api::curl::http::{HttpClient, HttpError, HttpResponse, canonical_redirect_url};
+use macvpn_platform_api::curl::peer::{CurlPeerCertificates, PEER_CERT_MAX_TIME};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -20,6 +22,21 @@ pub fn mac_curl() -> Curl {
         private_dir: private_directory,
         temp_base: || temporary_directory().map_err(|e| e.0),
     }
+}
+
+/// The SoftEther wizard's certificate reader: `/usr/bin/curl` with curl's fixed environment, stopped by the runner
+/// 30 s after curl's own `--max-time` at the latest, keeping at most [`MAX_PEM_BYTES`] of its output.
+pub fn peer_certificates() -> CurlPeerCertificates {
+    CurlPeerCertificates::new(
+        Box::new(
+            ProcessCommandRunner::new(PEER_CERT_MAX_TIME + 30.0)
+                .with_environment(CurlHttpClient::environment())
+                .with_output_cap(MAX_PEM_BYTES),
+        ),
+        mac_curl(),
+        format!("MacVPN/{}", env!("CARGO_PKG_VERSION")),
+        "/dev/null",
+    )
 }
 
 /// A fresh private (0700) directory `<user temp>/<prefix>.XXXXXX`.

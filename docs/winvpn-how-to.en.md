@@ -38,6 +38,7 @@ Short step-by-step instructions for WinVPN 2.1 on Windows 10 and 11. The [WinVPN
 30. [Deliver VPN configs to PCs (administrators)](#30-deliver-vpn-configs-to-pcs-administrators)
 31. [Turn on the VPN before Windows sign-in (administrators)](#31-turn-on-the-vpn-before-windows-sign-in-administrators)
 32. [Connect a VPN on the Windows sign-in screen](#32-connect-a-vpn-on-the-windows-sign-in-screen)
+33. [Connect to a SoftEther VPN Server](#33-connect-to-a-softether-vpn-server)
 
 ---
 
@@ -354,13 +355,8 @@ To change a config, replace its file; to withdraw it, delete the file. Replace f
 
 The **pre-logon VPN** (from 2.1.17) adds a **WinVPN pre-logon VPN** tile to the Windows sign-in screen, so users can connect an OpenVPN config before signing in (for example to sign in to a domain over the VPN). It is off by default. From 2.1.18 it has also been tried on a real Windows 11 sign-in screen (OpenVPN with a one-time code, hand-over and sign-out); still try it on a test PC before you roll it out.
 
-<<<<<<< HEAD
 1. In an administrator PowerShell: `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL`. (`PRELOGON=1` works too, but only at a first install or when updating from 2.1.16 or older.) Later updates keep it. From the version after 2.1.17 you can also use the installer window: double-click the MSI, click **Next**, and on the **Pre-logon VPN** page tick **Install the pre-logon VPN**.
-2. Copy the OpenVPN configs, and the files they reference, into `C:\ProgramData\WinVPN-Managed\prelogon\`, which the WinVPN Service creates and only SYSTEM and Administrators can read. *Copy* them (`Copy-Item`, Group Policy, Intune), do not move them: a moved file keeps its old permissions and is skipped.
-=======
-1. In an administrator PowerShell: `msiexec.exe /i WinVPN-<version>-x64.msi ADDLOCAL=ALL`. (`PRELOGON=1` works too, but only at a first install or when updating from 2.1.16 or older.) Later updates keep it.
 2. Copy the OpenVPN configs, and the files they reference, into `C:\ProgramData\WinVPN-Managed\prelogon\`, which the WinVPN Service creates and only SYSTEM and Administrators can read. *Copy* them (`Copy-Item` in an administrator PowerShell, a remote administrator session, Group Policy, Intune). A copy made under an administrator's own account is owned by that account: the service then makes Administrators the owner and logs it (`pre-logon: Office.ovpn: owner set to Administrators (was S-1-5-21-…)`). Do not move them: a moved file keeps its old permissions, and if others can read or change it, it is skipped.
->>>>>>> fix/prelogon-owner
 3. Restart the PC. The tile appears on the sign-in screen after a restart, or when every user has signed out.
 
 **Remote or silent deployment.** As an administrator (an elevated remote PowerShell session, or a tool running as SYSTEM such as Intune or a Group Policy startup script):
@@ -384,3 +380,14 @@ When your administrator turned on the pre-logon VPN ([section 31](#31-turn-on-th
 3. When it says **Connected. You can sign in to Windows now.**, sign in as usual.
 
 After sign-in the connection stays up and appears in your WinVPN as a separate **Pre-logon** row: **Disconnect** (or the switch) takes it down; it cannot be edited there. It also goes down when you sign out. On the sign-in screen, pressing the arrow on the connected tile disconnects it. Sign-in in the browser is not available there. Details: [user guide, 18.4](winvpn-user-guide.en.md#184-using-it).
+
+## 33. Connect to a SoftEther VPN Server
+
+The server must accept OpenVPN over TCP on its listener port (SoftEther's OpenVPN function, on by default; the port is usually 5555). Only OpenVPN is used, not SoftEther's own protocol, SSTP or L2TP.
+
+1. Ask the server's administrator for the host name, the port (usually 5555), the HUB, your user name and password, and the server certificate's SHA-256 fingerprint.
+2. **New → SoftEther…**, fill in the form (for example `vpn.example.com`, `5555`, HUB `VPN`, user name `alice` without `@HUB`; leave the password empty to be asked at every connect), **Next**.
+3. Compare the fingerprint shown with the administrator's. Only if they are the same: **Trust and Create**. The connection is saved with the user name `alice@VPN`.
+4. Connect as with any connection. If it later says **The server's certificate changed or is not the approved one…**, check the new fingerprint with the administrator, delete the connection and create it again.
+
+If the wizard says the certificate is issued by a CA without this server name as its CN, or that the server did not send its CA certificate, it cannot set the connection up: ask the administrator for an `.ovpn` file instead. More: [user guide, 3.11](winvpn-user-guide.en.md#311-softether-servers).

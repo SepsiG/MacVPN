@@ -191,6 +191,11 @@ impl Platform for MacPlatform {
         Arc::new(CurlCatalogFetcher::default())
     }
 
+    /// `/usr/bin/curl` (also in the sandbox: the user typed the server, nothing reaches a team's server).
+    fn peer_certificate_reader(&self) -> Arc<dyn macvpn_platform_api::curl::peer::PeerCertificates> {
+        Arc::new(crate::http::peer_certificates())
+    }
+
     fn key_store(&self) -> Arc<dyn KeyStore> {
         match &self.sandbox {
             Some(sandbox) => sandbox.key_store.clone(),

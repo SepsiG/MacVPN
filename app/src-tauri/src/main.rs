@@ -708,6 +708,8 @@ fn main() {
             manage::editor_remove_client_cert,
             manage::editor_convert_client_cert,
             manage::create_connection,
+            manage::softether_inspect,
+            manage::softether_create,
             manage::import_files,
             manage::answer_question,
             manage::export_check,

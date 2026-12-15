@@ -288,6 +288,11 @@ impl Platform for WinPlatform {
         Arc::new(https::catalog_fetcher())
     }
 
+    /// System32's `curl.exe` (also in the sandbox: the user typed the server).
+    fn peer_certificate_reader(&self) -> Arc<dyn macvpn_platform_api::curl::peer::PeerCertificates> {
+        Arc::new(https::peer_certificates())
+    }
+
     /// The sandbox's memory store, else the generic credential `local.winvpn.vault`.
     fn key_store(&self) -> Arc<dyn KeyStore> {
         match &self.sandbox {

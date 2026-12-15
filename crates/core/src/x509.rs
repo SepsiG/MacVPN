@@ -1,7 +1,8 @@
 //! X.509 certificates read for display (client-credential audit G3): the subject, the issuer, the serial number,
-//! the validity, the SHA-256 fingerprint, the SHA-1 thumbprint, the key type and the CA flag of a certificate, and
-//! the certificates of a PEM text. Moved here from WinVPN's **Trust This CA in Windows…** (`platform-win`
-//! `pure::ca_trust`, which now builds on it), so every editor can show its certificates.
+//! the validity, the SHA-256 fingerprint, the SHA-1 thumbprint, the key type, the CA flag, the common name, the
+//! subjectAltName DNS names and whether the certificate is self-issued; and the certificates of a PEM text. Moved
+//! here from WinVPN's **Trust This CA in Windows…** (`platform-win` `pure::ca_trust`, which now builds on it), so
+//! every editor can show its certificates.
 //!
 //! Certificates are untrusted input (a team catalog or an imported file can carry them): the DER reader is strict
 //! and bounded (definite lengths of at most four bytes in the shortest form, low tag numbers only, every element
@@ -21,6 +22,8 @@ pub const MAX_CERTIFICATES: usize = 32;
 const MAX_NAME_CHARACTERS: usize = 512;
 /// A certificate that expires within this many days is shown with a warning.
 pub const EXPIRY_WARNING_DAYS: i64 = 30;
+/// At most this many subjectAltName DNS names are kept.
+pub const MAX_DNS_NAMES: usize = 64;
 
 const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const END: &str = "-----END CERTIFICATE-----";
@@ -46,6 +49,14 @@ pub struct Certificate {
     pub key_type: String,
     /// basicConstraints `cA = TRUE`.
     pub ca: bool,
+    /// The subject's common name: its last `CN` attribute (the most specific one, as OpenVPN's
+    /// `verify-x509-name … name` reads it), cleaned like the subject. `None`: the subject has no CN.
+    pub common_name: Option<String>,
+    /// The subjectAltName extension's DNS names, in order (at most [`MAX_DNS_NAMES`], printable ASCII only; an
+    /// unreadable extension gives none).
+    pub dns_names: Vec<String>,
+    /// The issuer's encoded name equals the subject's: a self-signed certificate (the signature is not checked).
+    pub self_issued: bool,
 }
 
 /// Where a certificate's validity stands at a given time.
@@ -89,6 +100,9 @@ pub fn parse_der(der: &[u8]) -> Option<Certificate> {
         sha1: sha1(der),
         key_type: parsed.key_type,
         ca: parsed.ca,
+        common_name: parsed.common_name,
+        dns_names: parsed.dns_names,
+        self_issued: parsed.self_issued,
     })
 }
 
@@ -230,6 +244,14 @@ const GENERALIZED_TIME: u8 = 0x18;
 const EXTENSIONS_TAG: u8 = 0xA3;
 /// id-ce-basicConstraints (2.5.29.19).
 const BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
+/// id-ce-subjectAltName (2.5.29.17).
+const SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1D, 0x11];
+/// `dNSName [2] IMPLICIT IA5String` of a `GeneralName`.
+const DNS_NAME: u8 = 0x82;
+/// id-at-commonName (2.5.4.3).
+const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
+/// The longest DNS name kept (RFC 1035).
+const MAX_DNS_NAME_BYTES: usize = 253;
 
 struct Parsed<'a> {
     subject: String,
@@ -239,6 +261,9 @@ struct Parsed<'a> {
     not_after: i64,
     key_type: String,
     ca: bool,
+    common_name: Option<String>,
+    dns_names: Vec<String>,
+    self_issued: bool,
 }
 
 /// RFC 5280 `Certificate`: the parts shown and the CA flag.
@@ -269,23 +294,29 @@ fn parse(der: &[u8]) -> Option<Parsed<'_>> {
     t.expect(SEQUENCE)?; // signature
     // The issuer and the key type are only shown: a part this reader cannot name is shown as `?` (the certificate
     // stays readable, as before they were read).
-    let issuer = name(t.expect(SEQUENCE)?).unwrap_or_else(|| "?".into());
+    let issuer_der = t.expect(SEQUENCE)?;
+    let issuer = name(issuer_der).unwrap_or_else(|| "?".into());
     let mut validity = Der::new(t.expect(SEQUENCE)?);
     let not_before = time(validity.read()?)?;
     let not_after = time(validity.read()?)?;
     if !validity.is_empty() {
         return None;
     }
-    let subject = name(t.expect(SEQUENCE)?)?;
+    let subject_der = t.expect(SEQUENCE)?;
+    let subject = name(subject_der)?;
+    let common_name = common_name(subject_der);
     let key_type = key_type(t.expect(SEQUENCE)?).unwrap_or_else(|| "?".into());
     let mut ca = false;
+    let mut dns_names = Vec::new();
     while !t.is_empty() {
         let (tag, value) = t.read()?;
         if tag == EXTENSIONS_TAG {
             if version != 2 {
                 return None;
             }
-            ca = basic_constraints_ca(value)?;
+            let read = extensions(value)?;
+            ca = read.ca;
+            dns_names = read.dns_names;
         }
     }
     // The serial's sign byte is not part of the number as shown.
@@ -294,7 +325,18 @@ fn parse(der: &[u8]) -> Option<Parsed<'_>> {
         _ => serial,
     };
     let serial = &serial[..serial.len().min(64)];
-    Some(Parsed { subject, issuer, serial, not_before, not_after, key_type, ca })
+    Some(Parsed {
+        subject,
+        issuer,
+        serial,
+        not_before,
+        not_after,
+        key_type,
+        ca,
+        common_name,
+        dns_names,
+        self_issued: issuer_der == subject_der,
+    })
 }
 
 /// The `SubjectPublicKeyInfo`'s algorithm and size.
@@ -342,11 +384,18 @@ fn rsa_bits(key: &[u8]) -> Option<usize> {
     Some(bytes.len() * 8 - bytes[0].leading_zeros() as usize)
 }
 
-/// `cA` of the basicConstraints extension (`false` when it is absent).
-fn basic_constraints_ca(extensions: &[u8]) -> Option<bool> {
-    let mut wrapper = Der::new(extensions);
+/// What the extensions say: `cA` of basicConstraints (`false` when absent) and the subjectAltName's DNS names.
+struct Extensions {
+    ca: bool,
+    dns_names: Vec<String>,
+}
+
+/// The extensions this reader uses. A malformed list or basicConstraints makes the certificate unreadable (as
+/// before); a subjectAltName it cannot read only gives no DNS names.
+fn extensions(value: &[u8]) -> Option<Extensions> {
+    let mut wrapper = Der::new(value);
     let mut list = Der::new(wrapper.expect(SEQUENCE)?);
-    let mut ca = false;
+    let mut out = Extensions { ca: false, dns_names: Vec::new() };
     while !list.is_empty() {
         let mut ext = Der::new(list.expect(SEQUENCE)?);
         let oid = ext.expect(OID)?;
@@ -358,11 +407,48 @@ fn basic_constraints_ca(extensions: &[u8]) -> Option<bool> {
             let mut bc = Der::new(value);
             let mut seq = Der::new(bc.expect(SEQUENCE)?);
             if seq.peek_tag() == Some(BOOLEAN) {
-                ca = seq.expect(BOOLEAN)? == [0xFF];
+                out.ca = seq.expect(BOOLEAN)? == [0xFF];
+            }
+        } else if oid == SUBJECT_ALT_NAME {
+            out.dns_names = dns_names(value).unwrap_or_default();
+        }
+    }
+    Some(out)
+}
+
+/// The `dNSName` entries of a `GeneralNames` (printable ASCII, at most [`MAX_DNS_NAMES`]); other name forms are
+/// skipped.
+fn dns_names(value: &[u8]) -> Option<Vec<String>> {
+    let mut outer = Der::new(value);
+    let mut names = Der::new(outer.expect(SEQUENCE)?);
+    let mut out = Vec::new();
+    while !names.is_empty() {
+        let (tag, name) = names.read()?;
+        let printable = !name.is_empty() && name.len() <= MAX_DNS_NAME_BYTES && name.iter().all(u8::is_ascii_graphic);
+        if tag == DNS_NAME && printable && out.len() < MAX_DNS_NAMES {
+            out.push(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    Some(out)
+}
+
+/// The last `CN` of a `Name` (DER order runs from the most general part to the most specific), cleaned like the
+/// parts of [`name`].
+fn common_name(value: &[u8]) -> Option<String> {
+    let mut found = None;
+    let mut rdns = Der::new(value);
+    while !rdns.is_empty() {
+        let mut set = Der::new(rdns.expect(SET)?);
+        while !set.is_empty() {
+            let mut atv = Der::new(set.expect(SEQUENCE)?);
+            let oid = atv.expect(OID)?;
+            let (tag, text) = atv.read()?;
+            if oid == COMMON_NAME {
+                found = Some(string_value(tag, text).chars().take(MAX_NAME_CHARACTERS).collect());
             }
         }
     }
-    Some(ca)
+    found
 }
 
 /// `UTCTime` (`YYMMDDHHMMSSZ`, years 1950–2049) or `GeneralizedTime` (`YYYYMMDDHHMMSSZ`) as Unix seconds.

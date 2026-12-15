@@ -12,7 +12,7 @@ Everything this guide does not mention works as in MacVPN: the vault, folders an
 
 1. [Installation](#1-installation) ([Requirements](#11-requirements), [Installing the package](#12-installing-the-package), [NetworkManager and its VPN plugins](#13-networkmanager-and-its-vpn-plugins), [Where LinVPN keeps your data](#14-where-linvpn-keeps-your-data))
 2. [The tray icon, the panel and System Status](#2-the-tray-icon-the-panel-and-system-status) ([Launch at login](#21-launch-at-login), [Appearance](#22-appearance), [Notifications](#23-notifications), [Missing VPN plugins](#24-missing-vpn-plugins))
-3. [Adding connections by type](#3-adding-connections-by-type) ([OpenVPN](#31-openvpn), [WireGuard](#32-wireguard), [IKEv2](#33-ikev2-strongswan), [L2TP/IPsec and Cisco IPsec](#34-l2tpipsec-and-cisco-ipsec), [System VPNs](#35-system-vpns-your-own-networkmanager-vpns), [SSTP](#36-sstp), ["Not supported on Linux"](#37-not-supported-on-linux))
+3. [Adding connections by type](#3-adding-connections-by-type) ([OpenVPN](#31-openvpn), [WireGuard](#32-wireguard), [IKEv2](#33-ikev2-strongswan), [L2TP/IPsec and Cisco IPsec](#34-l2tpipsec-and-cisco-ipsec), [System VPNs](#35-system-vpns-your-own-networkmanager-vpns), [SSTP](#36-sstp), ["Not supported on Linux"](#37-not-supported-on-linux), [SoftEther servers](#38-softether-servers))
 4. [Import and export](#4-import-and-export) ([Opening files from Files](#41-opening-files-from-files), [Team catalogs](#42-team-catalogs))
 5. [Connecting](#5-connecting) ([MFA](#51-multi-factor-authentication-mfa), [Credentials](#52-credentials-asked-when-connecting), [Paired apps](#53-paired-apps-control-api), [Reconnect automatically](#54-reconnect-automatically), [DNS](#55-dns-while-connected), [Quitting and signing out](#56-quitting-signing-out-and-sleep))
 6. [Debug mode and the log](#6-debug-mode-and-the-log)
@@ -156,7 +156,7 @@ When a type's NetworkManager plugin is not installed, its connections stay in th
 
 ## 3. Adding connections by type
 
-You add connections in the **Connections** window (**Manage Connections…** or **New Connection / Import…** in the panel), exactly as in MacVPN: **New** (+) offers OpenVPN, WireGuard, IKEv2, SSTP, L2TP and Cisco IPsec, **Import from File…** imports a file, text types have a text editor that checks the config when you save, and passwords go into the vault, not into the config (see [the MacVPN guide](user-guide.en.md#3-adding-connections-by-type)).
+You add connections in the **Connections** window (**Manage Connections…** or **New Connection / Import…** in the panel), exactly as in MacVPN: **New** (+) offers OpenVPN, WireGuard, IKEv2, SSTP, L2TP and Cisco IPsec (and **SoftEther…**, see [3.8](#38-softether-servers)), **Import from File…** imports a file, text types have a text editor that checks the config when you save, and passwords go into the vault, not into the config (see [the MacVPN guide](user-guide.en.md#3-adding-connections-by-type)).
 
 **Secrets in the config are hidden** until you tick **Show secrets**, and the **Certificates** box under the config lists the connection's certificates with **Copy** (the SHA-256 fingerprint) and **Copy PEM**, as in MacVPN (see [the MacVPN guide, 3.7](user-guide.en.md#37-certificates)).
 
@@ -252,6 +252,29 @@ Create it with **New → SSTP**, or import an `.sstp` file. The form is the same
 ### 3.7 "Not supported on Linux"
 
 A connection whose settings Linux cannot run keeps all its data: you can still edit, save, export, back up and share it, and the same connection works in MacVPN and WinVPN. On Linux it is greyed in the list with the reason (**Not supported on Linux: …**, with the exact setting), its editor shows the reason in a yellow note, and connecting is refused. Change the setting (for example remove a `peer-fingerprint` line and use the server's CA instead), or ask your VPN administrator for a profile without it. The reasons are listed in [3.1](#31-openvpn), [3.2](#32-wireguard) and [3.3](#33-ikev2-strongswan).
+
+### 3.8 SoftEther servers
+
+A SoftEther VPN Server also accepts OpenVPN clients over TCP on its normal listener port, so LinVPN connects to it as an ordinary OpenVPN connection. Only the OpenVPN protocol is used: SoftEther's own protocol, SSTP and L2TP/IPsec are not part of this wizard. You need only what the server's administrator gives you: the server's **host name** (or IP address), the **port** (5555 unless told otherwise; 443, 992 and 1194 also work when the server listens there), the **HUB** (virtual hub), your **user name** and **password**. The server's OpenVPN function must be on (it is by default).
+
+1. **New → SoftEther…** (in the menu after the types, whenever OpenVPN connections can be added).
+2. Fill in the form, for example **Host name or IP address** `vpn.example.com`, **Port** `5555`, **HUB** `VPN`, **Username** `alice`:
+   - **Name** may stay empty: the host name is used.
+   - **Host name or IP address**: spaces at the ends are dropped. Type an internationalised name in its `xn--` form. A name made only of numbers (or `0x` hex) that is not an IPv4 address, such as `192.0.2` or `0xc0.0.2.1`, is refused, because the system would read it as an address.
+   - **Username**: **without** `@HUB`, the wizard adds it (`alice@VPN`). The user name with `@HUB` may be at most 255 bytes.
+   - **Password**: leave it empty if you want to be asked for it at every connect. At most 255 bytes, no control characters.
+3. **Next** reads the server's certificate (a few seconds; **Cancel** stops it). If the host or port is wrong, the form says so and keeps what you typed: the host name was not found, nothing answers on the port, the port is not a TLS server, or the server did not answer in time.
+4. Check the certificate: subject, issuer, validity and the **SHA-256 fingerprint**. A SoftEther server usually has a **self-signed** certificate, which nobody else vouches for: compare the fingerprint with the one your administrator gives you (in the SoftEther Server Manager: **Encryption and Network** → **Show** of the server certificate). The wizard also warns when the certificate is not issued to the host you typed, or has expired (or is not valid yet). **Back** returns to the form with your values.
+5. **Trust and Create** saves an ordinary OpenVPN connection and opens it in the editor; NetworkManager runs it like any OpenVPN connection. Your user name is stored as `alice@VPN`, the password (if you typed one) in the vault. If the server's certificate changed since **Next**, nothing is saved: the wizard shows the new certificate with **The server's certificate changed since you checked it. Check the new one.** Check it again before you click **Trust and Create**.
+
+**Which certificate the connection trusts.**
+
+- A **self-signed** certificate (the usual case): **exactly this certificate**. It is in the config as `<ca>`.
+- A certificate issued by a **CA**: the top certificate the server sent (as `<ca>`), together with a check of the server's name (`verify-x509-name`). The wizard accepts this only when the certificate's common name (CN) is the host you typed; otherwise it stops with **The server's certificate is issued by a CA but does not carry this server name as its common name (CN), so the connection cannot be pinned to this server on every system. Write an OpenVPN config by hand instead.** It also stops when the server sends only its own certificate without the CA (**The server did not send its CA certificate, so the connection cannot be set up automatically. Write an OpenVPN config by hand instead.**). In both cases ask the administrator for an `.ovpn` file, or write the config yourself (see [3.1](#31-openvpn)). When the server sends an intermediate CA but not the root, connecting can fail with `unable to get local issuer certificate` in the log: use an OpenVPN config with the full CA chain then.
+
+The config starts with the line `# SoftEther: vpn.example.com:5555 HUB VPN` and uses TCP (`proto tcp-client`). It offers AES-GCM and also the AES-128-CBC cipher with `auth SHA1`, which older SoftEther servers without cipher negotiation use (`data-ciphers-fallback AES-128-CBC`); newer servers pick AES-GCM.
+
+**When the server's certificate changes.** Connecting fails, LinVPN does not retry, and the notification says **The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.** Do that: check the new fingerprint with the administrator, delete the connection and run **New → SoftEther…** again.
 
 ---
 
@@ -364,6 +387,7 @@ First read the message on the card or in the notification, then the **Log** tab.
 - **LinVPN needs the user's runtime directory ($XDG_RUNTIME_DIR) to connect.**: LinVPN was started without a normal login session. Start it from the app grid.
 - **Not installed: NetworkManager … plugin – System Status**: see [2.4](#24-missing-vpn-plugins).
 - **Not supported on Linux: …**: see [3.7](#37-not-supported-on-linux).
+- **The server's certificate changed or is not the approved one. …**: a connection made with **New → SoftEther…** no longer gets the approved certificate. See [3.8](#38-softether-servers).
 - **IKEv2 on Linux needs a pre-shared key of at least 20 characters…**: ask your VPN administrator for a longer PSK, or use EAP or a certificate.
 - **AUTH_FAILED: …** in the log: the server refused the user name, password or code (see [the MacVPN guide](user-guide.en.md#71-auth_failed-openvpn)). **AUTH_FAILED: no secrets were given (NetworkManager)** means NetworkManager asked for a secret LinVPN did not have: save the password (or PSK) in the connection and connect again.
 - **NetworkManager: the VPN plugin did not start (…)**: the plugin is missing or broken. Check its row in System Status; reinstall the plugin.

@@ -208,8 +208,9 @@ Every text has an English key and a Hungarian text in `crates/core/l10n/strings.
   `move_pinned`, `open_window`, `set_menu_height`, `quit`, `check_for_updates`, `set_update_option`,
   `set_launch_at_login`, `set_appearance`, `set_language`, `set_connection_notifications`, `open_login_items_settings`,
   `open_user_guide`; the Connections window's `select_connection`, `resolve_unsaved`, `take_tab_request`,
-  `editor_open` / `_update` / `_save` / `_forget` / `_choose_ca`, `create_connection`, `import_files`,
-  `answer_question`, `export_check`, `export_connection`, `delete_connection`, `set_auto_reconnect`,
+  `editor_open` / `_update` / `_save` / `_forget` / `_choose_ca`, `create_connection`, the SoftEther wizard's
+  `softether_inspect` and `softether_create`, `import_files`, `answer_question`, `export_check`,
+  `export_connection`, `delete_connection`, `set_auto_reconnect`,
   `log_subscribe`, `log_copy`, `log_save`, the native VPNs' `ras_ca_summary`, `ras_trust_ca`, `ras_allow_l2tp_nat`,
   `make_l2tp_copy`, and the `folder_*`, `item_*`, `credential_*`, `control_*`, `catalog_*`, `admin_key_*`,
   `publish_*` and `publication_*` families, and the managed folder card's `managed_view` and

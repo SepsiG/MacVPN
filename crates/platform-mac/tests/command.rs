@@ -142,3 +142,16 @@ fn environment_is_cleared_and_replaced() {
     let r = ProcessCommandRunner::default().run("/usr/bin/env", &[], None).unwrap();
     assert!(r.stdout.lines().count() > 2);
 }
+
+/// `with_output_cap`: only the first bytes are kept, but the pipe is drained to the end so the child never blocks
+/// on a full pipe and finishes normally (its exit code comes back).
+#[test]
+fn an_output_cap_keeps_the_first_bytes_and_drains_the_rest() {
+    let r = ProcessCommandRunner::new(20.0)
+        .with_output_cap(1000)
+        .run("/bin/sh", &args(&["-c", "head -c 3000000 /dev/zero | tr '\\0' 'a'; echo tail >&2; exit 4"]), None)
+        .unwrap();
+    assert_eq!(r.exit_code, 4);
+    assert_eq!(r.stdout, "a".repeat(1000));
+    assert_eq!(r.stderr, "tail\n");
+}

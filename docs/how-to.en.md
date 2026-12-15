@@ -32,6 +32,7 @@ Short step-by-step instructions for MacVPN 2.1. The [user guide](user-guide.en.m
 24. [Connect to a UniFi, pfSense or OPNsense VPN](#24-connect-to-a-unifi-pfsense-or-opnsense-vpn)
 25. [Choose how a connection uses DNS](#25-choose-how-a-connection-uses-dns)
 26. [Deliver configs to every Mac (managed configs, for administrators)](#26-deliver-configs-to-every-mac-managed-configs-for-administrators)
+27. [Connect to a SoftEther VPN Server](#27-connect-to-a-softether-vpn-server)
 
 ---
 
@@ -551,3 +552,14 @@ An administrator can deliver `.ovpn`, WireGuard or strongSwan `.conf` and `.sstp
 Users see the connections in the **Managed** folder with a **Managed** badge. They connect them as usual; MacVPN asks for the user name and password at the first connect, and **Save in vault** keeps them. **Connections** window → **Team catalogs** → **Managed configs** shows the folder's status, the last sync and the files that were left out; **Sync now** reads the folder at once.
 
 Details: [user guide, 17](user-guide.en.md#17-managed-configs-for-administrators).
+
+## 27. Connect to a SoftEther VPN Server
+
+The server must accept OpenVPN over TCP on its listener port (SoftEther's OpenVPN function, on by default; the port is usually 5555). Only OpenVPN is used, not SoftEther's own protocol, SSTP or L2TP.
+
+1. Ask the server's administrator for the host name, the port (usually 5555), the HUB, your user name and password, and the server certificate's SHA-256 fingerprint.
+2. **New → SoftEther…**, fill in the form (for example `vpn.example.com`, `5555`, HUB `VPN`, user name `alice` without `@HUB`; leave the password empty to be asked at every connect), **Next**.
+3. Compare the fingerprint shown with the administrator's. Only if they are the same: **Trust and Create**. The connection is saved with the user name `alice@VPN`.
+4. Connect as with any connection. If it later says **The server's certificate changed or is not the approved one…**, check the new fingerprint with the administrator, delete the connection and create it again.
+
+If the wizard says the certificate is issued by a CA without this server name as its CN, or that the server did not send its CA certificate, it cannot set the connection up: ask the administrator for an `.ovpn` file instead. More: [user guide, 3.8](user-guide.en.md#38-softether-servers).

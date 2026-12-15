@@ -169,6 +169,13 @@ pub trait SecretWriter: Send + Sync {
     /// credential, so editing one connection never changes the credential every linked connection uses; a linked
     /// editor sends `None` for those fields (Task 19), and the editor save handlers refuse them with a message.
     fn set(&self, value: &str, id: &Uuid, field: SecretField);
+    /// [`Self::set`] for a caller that must know whether the value was stored (the SoftEther wizard rolls the new
+    /// connection back otherwise). `Err`: the reason, in English for the log (never the value). The default is
+    /// [`Self::set`], for writers that cannot fail.
+    fn try_set(&self, value: &str, id: &Uuid, field: SecretField) -> Result<(), String> {
+        self.set(value, id, field);
+        Ok(())
+    }
     /// The credential prompt's "Save" and the sign-in failure re-prompt only: a linked item's username or
     /// password goes to its shared credential (spec 3a). Without shared credentials this is [`Self::set`].
     fn save_prompted(&self, value: &str, id: &Uuid, field: SecretField) {

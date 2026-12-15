@@ -12,6 +12,7 @@ WinVPN is the Windows version of [MacVPN](user-guide.en.md): an app in the notif
 
 ## What's new in 2.1
 
+- **SoftEther servers** (2.1.21): **New → SoftEther…** creates an OpenVPN connection to a SoftEther VPN Server from its host, port, HUB, user name and password, after you check the server certificate's fingerprint. See [3.11](#311-softether-servers).
 - **Language setting** (2.1.3): **Settings → Language** chooses **Match System**, **English** or **Magyar**, at once, without a restart. See the Language note above.
 - **DNS settings per connection** (2.1.15): OpenVPN, WireGuard and SSTP connections have a **DNS** section with the modes **Automatic (recommended)**, **Full**, **Targeted** and **Strict**, and your own DNS servers and domains. See [5.6](#56-dns-while-connected).
 - **Managed configs** (2.1.17): administrators deliver configs through `C:\ProgramData\WinVPN-Managed\`; they appear in a read-only **Managed** folder. See [17](#17-managed-configs-for-administrators).
@@ -55,7 +56,7 @@ WinVPN is the Windows version of [MacVPN](user-guide.en.md): an app in the notif
 
 1. [Installation](#1-installation) ([The WinVPN Service](#13-the-winvpn-service), [OpenVPN Community](#14-openvpn-community), [WireGuard and the Windows VPN client](#15-wireguard-and-the-windows-vpn-client), [Where WinVPN keeps your data](#16-where-winvpn-keeps-your-data))
 2. [First launch and the System Status window](#2-first-launch-and-the-system-status-window) ([Appearance](#22-appearance), [Notifications](#23-notifications), [Missing VPN engines](#24-missing-vpn-engines), [Updating OpenVPN and WireGuard](#25-updating-openvpn-and-wireguard))
-3. [Adding connections by type](#3-adding-connections-by-type) ([System VPNs](#35-system-vpns-your-own-windows-vpns), [Administrator steps](#37-administrator-steps-for-native-vpns), [Where the native VPNs are kept](#38-where-winvpn-keeps-the-native-vpns))
+3. [Adding connections by type](#3-adding-connections-by-type) ([System VPNs](#35-system-vpns-your-own-windows-vpns), [Administrator steps](#37-administrator-steps-for-native-vpns), [Where the native VPNs are kept](#38-where-winvpn-keeps-the-native-vpns), [SoftEther servers](#311-softether-servers))
 4. [Import and export](#4-import-and-export) ([Opening VPN files from File Explorer](#41-opening-vpn-files-from-file-explorer))
 5. [Connecting](#5-connecting) ([Order](#51-order-of-connections), [MFA](#52-multi-factor-authentication-mfa), [Credentials asked when connecting](#53-credentials-asked-when-connecting), [Paired apps](#54-paired-apps-control-api), [Reconnect automatically](#55-reconnect-automatically), [DNS](#56-dns-while-connected), [Quitting and signing out](#57-quitting-signing-out-and-sleep))
 6. [Debug mode and the log](#6-debug-mode-and-the-log)
@@ -206,7 +207,7 @@ WinVPN does not need a new release for a newer VPN engine. **System Status** che
 You add connections in the **Connections** window. To open it, use the popover: **Manage Connections…** or **New Connection / Import…**.
 
 - The list is on the left: your connections and your Windows VPNs (system VPNs, see [3.5](#35-system-vpns-your-own-windows-vpns)) in one tree with your folders, pinned ones on top of each folder (see [5.1](#51-order-of-connections) and [12](#12-folders-and-colours)). Below the list are **Credentials** (see [13](#13-shared-credentials)), **Paired apps** (see [5.4](#54-paired-apps-control-api)), **Team catalogs** and **Publishing** (see [16](#16-team-catalogs)).
-- From the toolbar **New** (+) menu, pick a type (OpenVPN, WireGuard, IKEv2, SSTP, L2TP; **Cisco IPsec** is not offered on Windows), **New Folder** or **Import from File…**. The same menu has **Back Up Everything…** and **Restore from Backup…** (see [14](#14-backup-and-restore)). A new connection starts with a template and a name like "New OpenVPN"; rename it in the name field.
+- From the toolbar **New** (+) menu, pick a type (OpenVPN, WireGuard, IKEv2, SSTP, L2TP; **Cisco IPsec** is not offered on Windows), **SoftEther…** (see [3.11](#311-softether-servers)), **New Folder** or **Import from File…**. The same menu has **Back Up Everything…** and **Restore from Backup…** (see [14](#14-backup-and-restore)). A new connection starts with a template and a name like "New OpenVPN"; rename it in the name field.
 - The selected connection's header has **Connect** / **Disconnect**, **Connect in Debug Mode**, the export icon and the delete icon (**Delete**, with a confirmation). Below it are two tabs: **Settings** and **Log**.
 
 Text-based types (OpenVPN, WireGuard, IKEv2) have a monospace editor. **Save** (Ctrl+S) checks the config first. If it finds errors, they are listed in red under the editor with their line numbers (for example `Line 3: Forbidden directive: up – delete the line or comment it out (#)`), and nothing is saved. Risky OpenVPN settings appear in a yellow panel while you type (see [3.1](#31-openvpn)). Passwords have their own fields in the **Authentication** section. They go into WinVPN's encrypted vault, not into the config. Where a connection signs in with a user name and password, the **Password from** selector chooses between **Own username and password** and a shared credential (see [13](#13-shared-credentials)).
@@ -348,6 +349,31 @@ The **Certificates** box under the config lists the connection's certificates, t
 Each certificate shows its **Subject**, **Issuer**, **Valid from** / **Valid until**, **Key type**, **Serial number**, **SHA-256 fingerprint** (with **Copy**) and where it is (**Source**). **Copy PEM** copies the certificate itself. Certificates are public, so both use the normal clipboard: send the fingerprint or the PEM to your administrator when they ask which certificate you have. A private key is never shown here.
 
 A certificate that expires within 30 days says **Expires in 12 days** (yellow); an expired one says **Expired** (red). The connection's row and header then show **Certificate expires in 12 days** or **Certificate expired**. An expired certificate is a common cause of a `TLS handshake failed` error: ask your administrator for a new one. WinVPN does not check the certificate's signature or chain; the VPN tool does that when it connects.
+
+### 3.11 SoftEther servers
+
+A SoftEther VPN Server also accepts OpenVPN clients over TCP on its normal listener port, so WinVPN connects to it as an ordinary OpenVPN connection. Only the OpenVPN protocol is used: SoftEther's own protocol, SSTP and L2TP/IPsec are not part of this wizard. You need only what the server's administrator gives you: the server's **host name** (or IP address), the **port** (5555 unless told otherwise; 443, 992 and 1194 also work when the server listens there), the **HUB** (virtual hub), your **user name** and **password**. The server's OpenVPN function must be on (it is by default).
+
+1. **New → SoftEther…** (in the menu after the types, whenever OpenVPN connections can be added).
+2. Fill in the form, for example **Host name or IP address** `vpn.example.com`, **Port** `5555`, **HUB** `VPN`, **Username** `alice`:
+   - **Name** may stay empty: the host name is used.
+   - **Host name or IP address**: spaces at the ends are dropped. Type an internationalised name in its `xn--` form. A name made only of numbers (or `0x` hex) that is not an IPv4 address, such as `192.0.2` or `0xc0.0.2.1`, is refused, because the system would read it as an address.
+   - **Username**: **without** `@HUB`, the wizard adds it (`alice@VPN`). The user name with `@HUB` may be at most 255 bytes.
+   - **Password**: leave it empty if you want to be asked for it at every connect. At most 255 bytes, no control characters.
+3. **Next** reads the server's certificate (a few seconds; **Cancel** stops it). If the host or port is wrong, the form says so and keeps what you typed: the host name was not found, nothing answers on the port, the port is not a TLS server, or the server did not answer in time.
+4. Check the certificate: subject, issuer, validity and the **SHA-256 fingerprint**. A SoftEther server usually has a **self-signed** certificate, which nobody else vouches for: compare the fingerprint with the one your administrator gives you (in the SoftEther Server Manager: **Encryption and Network** → **Show** of the server certificate). The wizard also warns when the certificate is not issued to the host you typed, or has expired (or is not valid yet). **Back** returns to the form with your values.
+5. **Trust and Create** saves an ordinary OpenVPN connection and opens it in the editor. Your user name is stored as `alice@VPN`, the password (if you typed one) in the vault. If the server's certificate changed since **Next**, nothing is saved: the wizard shows the new certificate with **The server's certificate changed since you checked it. Check the new one.** Check it again before you click **Trust and Create**.
+
+**Which certificate the connection trusts.**
+
+- A **self-signed** certificate (the usual case): **exactly this certificate**. It is in the config as `<ca>`.
+- A certificate issued by a **CA**: the top certificate the server sent (as `<ca>`), together with a check of the server's name (`verify-x509-name`). The wizard accepts this only when the certificate's common name (CN) is the host you typed; otherwise it stops with **The server's certificate is issued by a CA but does not carry this server name as its common name (CN), so the connection cannot be pinned to this server on every system. Write an OpenVPN config by hand instead.** It also stops when the server sends only its own certificate without the CA (**The server did not send its CA certificate, so the connection cannot be set up automatically. Write an OpenVPN config by hand instead.**). In both cases ask the administrator for an `.ovpn` file, or write the config yourself (see [3.1](#31-openvpn)). When the server sends an intermediate CA but not the root, connecting can fail with `unable to get local issuer certificate` in the log: use an OpenVPN config with the full CA chain then.
+
+The config starts with the line `# SoftEther: vpn.example.com:5555 HUB VPN` and uses TCP (`proto tcp-client`). It offers AES-GCM and also the AES-128-CBC cipher with `auth SHA1`, which older SoftEther servers without cipher negotiation use (`data-ciphers-fallback AES-128-CBC`); newer servers pick AES-GCM.
+
+Older SoftEther servers use the AES-128-CBC cipher, so the connection runs on the TAP-Windows6 driver instead of DCO (see [1.4](#14-openvpn-community)). That is expected.
+
+**When the server's certificate changes.** Connecting fails, WinVPN does not retry, and the notification says **The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.** Do that: check the new fingerprint with the administrator, delete the connection and run **New → SoftEther…** again.
 
 ## 4. Import and export
 
@@ -711,6 +737,7 @@ A notification about a drop or a failure (see [2.3](#23-notifications)) gives on
 | **The server ended the session. Click to sign in again.** (from 2.1.14) | `[mgmt] the server ended the session: a new sign-in is needed` (OpenVPN: the server ended a running session with `AUTH_FAILED`, for example a sign-in that expires after a few hours; the line before it, `[mgmt] the server says: …`, is the server's own message) | not tried: click the notification to connect again; the sign-in or code window comes up |
 | **The server refused the sign-in.** | `AUTH_FAILED`, `Windows error 691:`, `Windows error 13801:` | not tried |
 | **A certificate was not accepted.** | `VERIFY ERROR`, `certificate verify failed`, `Windows error 13806:`, `Windows error 0x800B0109:`, `0x80092013:`, `0x800B010F:` | not tried |
+| **The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.** (from 2.1.21) | the same lines as above, for a connection made with **New → SoftEther…** (its config starts with `# SoftEther:`; see [3.11](#311-softether-servers)) | not tried |
 | **The network connection was lost.** | `Network is unreachable`, `No route to host` | tried |
 
 Anything else gives **Click to see the log.** (**Open WinVPN for details** for a failed connect). The reason is only a hint: the sections above explain each error in full.

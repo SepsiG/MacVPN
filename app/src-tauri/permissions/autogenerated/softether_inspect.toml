@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-softether-inspect"
+description = "Enables the softether_inspect command without any pre-configured scope."
+commands.allow = ["softether_inspect"]
+
+[[permission]]
+identifier = "deny-softether-inspect"
+description = "Denies the softether_inspect command without any pre-configured scope."
+commands.deny = ["softether_inspect"]

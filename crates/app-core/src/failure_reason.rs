@@ -11,6 +11,9 @@ pub enum FailureKind {
     NameNotResolved,
     AuthFailed,
     CertificateProblem,
+    /// A certificate failure of a connection the SoftEther wizard made: the server no longer presents the approved
+    /// certificate. Not retried: the user checks with the administrator and creates the connection again.
+    ApprovedCertificateChanged,
     NetworkLost,
     /// The server ended a running session and asks for a new sign-in (an expired sign-in: the bridge's
     /// [`SIGN_IN_AGAIN`] line). Not retried by itself: the user signs in again (with a new code).
@@ -29,6 +32,7 @@ impl FailureKind {
             FailureKind::AuthFailed
                 | FailureKind::SignInAgain
                 | FailureKind::CertificateProblem
+                | FailureKind::ApprovedCertificateChanged
                 | FailureKind::StoppedByUser
         )
     }
@@ -106,6 +110,17 @@ pub fn classify(lines: &[String]) -> FailureKind {
         .unwrap_or(FailureKind::Unknown)
 }
 
+/// [`classify`] for one connection: a certificate failure of a config the SoftEther wizard wrote is
+/// [`FailureKind::ApprovedCertificateChanged`]. `is_softether` tells whether the stored config is one
+/// ([`macvpn_core::softether::is_softether_config`]; `false` when it cannot be read); it is called only for a
+/// certificate failure, so other failures never read the config.
+pub fn classify_with(lines: &[String], is_softether: impl FnOnce() -> bool) -> FailureKind {
+    match classify(lines) {
+        FailureKind::CertificateProblem if is_softether() => FailureKind::ApprovedCertificateChanged,
+        kind => kind,
+    }
+}
+
 /// The fixed sentence; `None` for `Unknown` (the caller keeps its generic text). Each arm passes a literal key, so
 /// `tests/l10n_coverage.rs` checks it directly.
 pub fn plain(kind: FailureKind) -> Option<String> {
@@ -116,6 +131,10 @@ pub fn plain(kind: FailureKind) -> Option<String> {
         FailureKind::AuthFailed => l10n::tr("The server refused the sign-in.", &[]),
         FailureKind::SignInAgain => l10n::tr("The server ended the session. Click to sign in again.", &[]),
         FailureKind::CertificateProblem => l10n::tr("A certificate was not accepted.", &[]),
+        FailureKind::ApprovedCertificateChanged => l10n::tr(
+            "The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.",
+            &[],
+        ),
         FailureKind::NetworkLost => l10n::tr("The network connection was lost.", &[]),
         FailureKind::StoppedByUser | FailureKind::Unknown => return None,
     })

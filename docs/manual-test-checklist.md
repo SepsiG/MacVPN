@@ -379,6 +379,27 @@ A Windows bejelentkezési képernyőjén indított VPN (a terv: `docs/superpower
 - [ ] `msiexec.exe /i WinVPN-<verzió>-x64.msi REMOVE=PreLogon` → a `CLSID\{6B8E2F4A-3C1D-4E7B-9A52-0D4F8C1E7B36}` és a `PLAP Providers\{…}` kulcs törölve; a WinVPN maga megmarad; újraindítás után nincs csempe, és a DLL sincs meg (ha használatban volt, a Windows újraindítás után törli)
 - [ ] A WinVPN eltávolítása (`PRELOGON=1`-gyel telepítve) → a két regisztrációs kulcs és (újraindítás után) a DLL is eltűnik; nincs csempe
 
+## SoftEther varázsló (2026-12-15; macOS, Windows, Linux)
+
+A terv: `docs/superpowers/plans/2026-12-15-softether-wizard.md`; a specifikáció: `docs/superpowers/specs/2026-12-15-softether-wizard-design.md`; az útmutató: [MacVPN 3.8](user-guide.hu.md#38-softether-szerverek), [WinVPN 3.11](winvpn-user-guide.hu.md#311-softether-szerverek), [LinVPN 3.8](linvpn-user-guide.hu.md#38-softether-szerverek). Kell egy valódi SoftEther VPN Server bekapcsolt OpenVPN-funkcióval (TCP, a figyelő porton, alapból 5555), egy HUB és egy felhasználó. A szerver címét, a HUB-ot és a felhasználónevet ne írd a jegyzetekbe és a repóba.
+
+- [ ] **Új → SoftEther…** a menüben a típusok után áll; ha az OpenVPN hiányzik (Rendszerállapot), nem látszik
+- [ ] Üres űrlap → **Tovább**: minden kötelező mező alatt ott a szöveg, hálózati kérés nincs
+- [ ] A szerver neve elején és végén szóköz → elfogadja (levágja); `127.1` vagy `0x7f.0.0.1` → a szervernév hibaszövege; ékezetes név → hiba, `xn--` alakban elfogadja
+- [ ] 255 bájtnál hosszabb jelszó, illetve `felhasználó@HUB` → a mező alatti hibaszöveg; üres név → a kapcsolat neve a szerver neve lesz
+- [ ] Rossz szervernév → „A szerver neve nem található…”; rossz port → „Ezen a porton semmi nem válaszol…” vagy „…nem TLS-szerver…”; az űrlap megtartja az értékeket
+- [ ] Jó adatok → a 2. lépésben a tulajdonos, a kiállító, az érvényesség és az ujjlenyomat; az ujjlenyomat egyezik a SoftEther Server Manager által mutatottal (macOS-en `openssl s_client -connect <szerver>:<port> </dev/null | openssl x509 -noout -fingerprint -sha256`); „Saját aláírású…” figyelmeztetés
+- [ ] **Elfogadás és létrehozás** → az új OpenVPN-kapcsolat ki van választva, a szerkesztőben a konfiguráció első sora `# SoftEther: …`; a felhasználónév `felhasználó@HUB`
+- [ ] Üres jelszóval létrehozva → csatlakozáskor a jelszót bekéri
+- [ ] A **Tovább** és az **Elfogadás és létrehozás** között a szerver tanúsítványát lecserélve → semmi nem mentődik, a 2. lépés az új tanúsítványt mutatja „A szerver tanúsítványa megváltozott, mióta ellenőrizted. …” sorral
+- [ ] Csatlakozás macOS-en → csatlakozik, a forgalom a VPN-en megy (a szerver `redirect-gateway`-t küld); a naplóban a választott titkosítás (régebbi szervernél AES-128-CBC)
+- [ ] Csatlakozás Windowson (WinVPN-szolgáltatás) → csatlakozik; a naplóban TAP-Windows6 (CBC miatt), nem DCO
+- [ ] Csatlakozás Linuxon (NetworkManager) → csatlakozik
+- [ ] Rossz jelszó → „A szerver elutasította a bejelentkezést.”
+- [ ] A konfigurációban a `<ca>` blokkot egy másik tanúsítványra cserélve, mentés után csatlakozás → az értesítés: „A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. …”, újracsatlakozás nincs; egy nem SoftEther OpenVPN-kapcsolatnál ugyanez a hiba továbbra is „Egy tanúsítványt nem fogadott el a kapcsolat.”
+- [ ] Ha van CA által kiállított tanúsítványú szerver: a CN a szerver neve → létrejön, a konfigurációban `verify-x509-name`; más CN → a varázsló megáll („…nem ez a szervernév…”); levél + köztes CA gyökér nélkül → kiderül, csatlakozik-e (ismert korlát: `unable to get local issuer certificate`), az eredményt írd ide
+- [ ] **Mégse** a tanúsítvány olvasása közben → az űrlap marad, semmi nem mentődik; a 2. lépés **Vissza** gombja az értékeket megtartja
+
 ## Élő átjárók: UniFi, pfSense, OPNsense (2026-10-29, macOS és Windows)
 
 Valódi átjárón, amelyhez van admin-hozzáférés (a lépések: `docs/how-to.hu.md` 24. és `docs/winvpn-how-to.hu.md` 27. szakasz; a formátumokat a `Tests/Fixtures/{unifi,pfsense,opnsense}/` fixture-ök és a `vendor_profiles` tesztek már lefedik, itt a valódi kapcsolat a kérdés). Ahol nincs „macOS:” vagy „Windows:” jelölés, mindkettőn ellenőrizd. A kliens egy másik hálózaton legyen (pl. telefonos hotspot), ne az átjáró LAN-ján. Átjáró, firmware / UniFi Network **verzió: ___**

@@ -6,7 +6,8 @@
 // The Log tab's time filter and "Clear Log…" (confirmed after a cancelled question). The search field filters the
 // tree as typed (accents and case ignored), Up / Down / Return open a result, the
 // empty result names the query (in the window's language), Escape clears it and every row is back. A new WireGuard
-// connection's "Generate Key Pair" and its public key. A new IKEv2 connection's client certificate panel.
+// connection's "Generate Key Pair" and its public key. A new IKEv2 connection's client certificate panel. New →
+// SoftEther…: the wizard's empty-form check (field errors, no certificate read), Cancel and Escape.
 (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (fn, ms = 8000) => {
@@ -260,6 +261,78 @@
     checks.newMenuNoOverflow = [...document.querySelectorAll('.sidebar .menu button')].every((b) => b.scrollWidth <= b.clientWidth);
     escape();
     await waitFor(() => !document.querySelector('.sidebar .menu'));
+    // New → SoftEther…: the entry right after the kinds; the wizard opens with the focus in Name; Next on the empty
+    // form shows the field errors (in the run's language) and asks the backend nothing (no `softether_inspect`, no
+    // "Reading the server's certificate…"); Cancel closes it; opened again, Escape closes it. No host is typed.
+    const softEtherText = {
+      en: {
+        title: 'New SoftEther Connection',
+        host: 'Enter the host name or IP address of the server (no https://, path or spaces).',
+        hub: 'Enter the HUB name: no @ and no spaces, at most 255 characters.',
+        user: 'Enter the user name without @HUB and without spaces at the start or end.',
+        reading: "Reading the server's certificate…",
+      },
+      hu: {
+        title: 'Új SoftEther-kapcsolat',
+        host: 'Add meg a szerver nevét vagy IP-címét (https://, elérési út és szóköz nélkül).',
+        hub: 'Add meg a HUB nevét: @ és szóköz nélkül, legfeljebb 255 karakter.',
+        user: 'Add meg a felhasználónevet @HUB nélkül, az elején és a végén szóköz nélkül.',
+        reading: 'A szerver tanúsítványának beolvasása…',
+      },
+    }[vm.language];
+    const wizard = () => [...document.querySelectorAll('.alert[role=alertdialog]')].find((a) => a.querySelector('fieldset.softether'));
+    const openSoftEther = async () => {
+      document.querySelector('.sidebar .toolbar button').click();
+      (await waitFor(() => document.querySelector('.sidebar .menu button[data-action=softether]')))?.click();
+      return waitFor(wizard);
+    };
+    document.querySelector('.sidebar .toolbar button').click();
+    await waitFor(() => document.querySelector('.sidebar .menu button[data-kind]'));
+    const menuItems = [...document.querySelectorAll('.sidebar .menu button')];
+    const softEtherIndex = menuItems.findIndex((b) => b.dataset.action === 'softether');
+    const lastKind = menuItems.map((b) => !!b.dataset.kind).lastIndexOf(true);
+    checks.softEtherMenu = softEtherIndex > 0 && softEtherIndex === lastKind + 1 && menuItems[softEtherIndex].textContent.trim() === 'SoftEther…';
+    escape();
+    await waitFor(() => !document.querySelector('.sidebar .menu'));
+    // The app's `invoke` cannot be wrapped (Tauri defines it read-only): a certificate read shows itself as the
+    // wizard's busy state, so every status line or Next-less button row the wizard ever shows is recorded.
+    let busySeen = false;
+    const busyWatch = new MutationObserver(() => {
+      const shownWizard = wizard();
+      if (!shownWizard) return;
+      const status = shownWizard.querySelector('.note[role=status]');
+      if (status || !shownWizard.querySelector('.buttons button.primary') || shownWizard.textContent.includes(softEtherText.reading)) busySeen = true;
+    });
+    busyWatch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    try {
+      const opened = await openSoftEther();
+      const nameField = opened?.querySelector('fieldset.softether input');
+      checks.softEtherOpens = !!opened && opened.querySelector('h1')?.textContent === softEtherText.title;
+      checks.softEtherNameFocus = !!(await waitFor(() => nameField && document.activeElement === nameField, 2000));
+      const port = opened?.querySelectorAll('fieldset.softether input')[2];
+      checks.softEtherDefaultPort = port?.value === '5555';
+      opened?.querySelector('.buttons button.primary')?.click();
+      const errorOf = (field) => opened?.querySelector(`#softether-${field}-error`)?.textContent;
+      checks.softEtherFieldErrors =
+        !!(await waitFor(() => errorOf('host') === softEtherText.host)) &&
+        errorOf('hub') === softEtherText.hub &&
+        errorOf('user') === softEtherText.user &&
+        !errorOf('name') && !errorOf('port') && !errorOf('password');
+      checks.softEtherErrorFocus = !!(await waitFor(() => document.activeElement?.getAttribute('aria-invalid') === 'true', 2000));
+      await sleep(1000);
+      checks.softEtherNoRequest =
+        !busySeen &&
+        !opened?.querySelector('.note[role=status]') && !opened?.textContent.includes(softEtherText.reading) &&
+        !!opened?.querySelector('fieldset.softether');
+      opened?.querySelector('.buttons button.cancel')?.click();
+      checks.softEtherCancel = !!(await waitFor(() => !wizard()));
+      const again = await openSoftEther();
+      checks.softEtherReopenedEmpty = !!again && !again.querySelector('p.error') && again.querySelector('fieldset.softether input')?.value === '';
+      escape();
+      checks.softEtherEscape = !!(await waitFor(() => !wizard()));
+    } finally {
+      busyWatch.disconnect();
+    }
     // A connection's context menu at the window's corners, and its colour picker at the bottom right.
     for (const [corner, name] of [
       [({ width, height }) => [width - 2, height - 2], 'contextBottomRight'],

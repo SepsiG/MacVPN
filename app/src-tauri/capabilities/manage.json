@@ -34,6 +34,8 @@
     "allow-editor-remove-client-cert",
     "allow-editor-convert-client-cert",
     "allow-create-connection",
+    "allow-softether-inspect",
+    "allow-softether-create",
     "allow-import-files",
     "allow-answer-question",
     "allow-export-check",

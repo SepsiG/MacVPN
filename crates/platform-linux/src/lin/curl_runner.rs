@@ -17,6 +17,7 @@ use macvpn_core::update::Release;
 use macvpn_platform_api::ReleaseSource;
 use macvpn_platform_api::curl::catalog::{CATALOG_MAX_TIME, CurlCatalogFetcher};
 use macvpn_platform_api::curl::http::{CurlHttpClient, RESOURCE_TIMEOUT};
+use macvpn_platform_api::curl::peer::{CurlPeerCertificates, PEER_CERT_MAX_TIME};
 use macvpn_platform_api::curl::{CommandRunner, Curl};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
@@ -53,6 +54,16 @@ pub(crate) fn catalog_fetcher_with(runner: Box<dyn CommandRunner>) -> CurlCatalo
 /// The production catalog fetcher.
 pub(crate) fn catalog_fetcher() -> CurlCatalogFetcher {
     catalog_fetcher_with(Box::new(LinCommandRunner::new(CATALOG_MAX_TIME + MARGIN_SECS)))
+}
+
+/// The SoftEther wizard's certificate reader over `/usr/bin/curl`.
+pub(crate) fn peer_certificates() -> CurlPeerCertificates {
+    CurlPeerCertificates::new(
+        Box::new(LinCommandRunner::new(PEER_CERT_MAX_TIME + MARGIN_SECS)),
+        linux_curl(),
+        user_agent(),
+        "/dev/null",
+    )
 }
 
 /// `$XDG_RUNTIME_DIR/linvpn` when `$XDG_RUNTIME_DIR` is absolute, a real directory of this user and private

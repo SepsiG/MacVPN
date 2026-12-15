@@ -38,6 +38,7 @@ Rövid, lépésenkénti útmutatók a WinVPN 2.1-hez, Windows 10-en és 11-en. A
 30. [VPN-konfigurációk kiosztása a gépekre (rendszergazdáknak)](#30-vpn-konfigurációk-kiosztása-a-gépekre-rendszergazdáknak)
 31. [VPN a Windows-bejelentkezés előtt: bekapcsolás (rendszergazdáknak)](#31-vpn-a-windows-bejelentkezés-előtt-bekapcsolás-rendszergazdáknak)
 32. [Csatlakozás a Windows bejelentkezési képernyőjén](#32-csatlakozás-a-windows-bejelentkezési-képernyőjén)
+33. [Csatlakozás SoftEther VPN Serverhez](#33-csatlakozás-softether-vpn-serverhez)
 
 ---
 
@@ -379,3 +380,14 @@ Ha a rendszergazda bekapcsolta a bejelentkezés előtti VPN-t ([31. pont](#31-vp
 3. Amikor ez áll rajta: **Csatlakozva. Most már bejelentkezhetsz a Windowsba.**, jelentkezz be a szokásos módon.
 
 Bejelentkezés után a kapcsolat megmarad, és a WinVPN-edben külön **Bejelentkezés előtti** sorként jelenik meg: a **Bontás** gomb (vagy a kapcsoló) bontja; szerkeszteni ott nem lehet. Kijelentkezéskor is bomlik. A bejelentkezési képernyőn a csatlakozott csempe nyilára kattintva bonthatod. Böngészős bejelentkezés ott nem lehetséges. Részletek: [útmutató, 18.4](winvpn-user-guide.hu.md#184-használat).
+
+## 33. Csatlakozás SoftEther VPN Serverhez
+
+A szervernek a portján TCP-n OpenVPN-t kell fogadnia (a SoftEther OpenVPN-funkciója, alapból be van kapcsolva; a port általában 5555). Csak az OpenVPN-t használja, a SoftEther saját protokollját, az SSTP-t és az L2TP-t nem.
+
+1. Kérd el a szerver rendszergazdájától a szerver nevét, a portot (általában 5555), a HUB-ot, a felhasználóneved és a jelszavad, valamint a szervertanúsítvány SHA-256 ujjlenyomatát.
+2. **Új → SoftEther…**, töltsd ki az űrlapot (például `vpn.example.com`, `5555`, HUB `VPN`, felhasználónév `alice`, `@HUB` nélkül; ha minden csatlakozáskor meg akarod adni a jelszót, hagyd üresen), **Tovább**.
+3. Hasonlítsd össze a látott ujjlenyomatot a rendszergazdáéval. Csak ha egyezik: **Elfogadás és létrehozás**. A kapcsolat `alice@VPN` felhasználónévvel mentődik.
+4. Csatlakozz, mint bármelyik kapcsolattal. Ha később ezt írja: **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. …**, egyeztesd az új ujjlenyomatot a rendszergazdával, töröld a kapcsolatot, és hozd létre újra.
+
+Ha a varázsló azt írja, hogy a tanúsítványt egy CA állította ki, de a CN-je nem ez a szervernév, vagy hogy a szerver nem küldte el a CA-tanúsítványát, a kapcsolatot nem tudja beállítani: kérj helyette `.ovpn` fájlt a rendszergazdától. Bővebben: [útmutató, 3.11](winvpn-user-guide.hu.md#311-softether-szerverek).

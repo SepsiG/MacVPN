@@ -148,6 +148,8 @@ fn each_store_round_trips_while_unlocked() {
     assert_eq!(f.connections.load_config_wiped(&c.id).unwrap().as_str(), CONFIG);
     f.secrets.set("s3cret", &c.id, SecretField::Password);
     assert_eq!(f.secrets.get(&c.id, SecretField::Password).as_deref(), Some("s3cret"));
+    assert_eq!(f.secrets.try_set("again", &c.id, SecretField::Password), Ok(()));
+    assert_eq!(f.secrets.get(&c.id, SecretField::Password).as_deref(), Some("again"));
     let mut ranking = ConnectionRanking::default();
     ranking.pin(&uuid_string(&c.id));
     f.ranking.save(&ranking).unwrap();
@@ -181,6 +183,8 @@ fn each_store_fails_as_specified_while_locked() {
     // Secrets: reads give nothing, writes are dropped (no error in the trait).
     assert_eq!(f.secrets.get(&c.id, SecretField::Password), None);
     f.secrets.set("other", &c.id, SecretField::Password);
+    // `try_set` tells: the SoftEther wizard removes its new connection then.
+    assert_eq!(f.secrets.try_set("other", &c.id, SecretField::Password), Err("the vault is locked".to_string()));
     f.secrets.remove_all();
     // Ranking and OTP: empty loads, failing saves.
     assert_eq!(f.ranking.load(), ConnectionRanking::default());

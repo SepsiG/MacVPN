@@ -9,17 +9,36 @@
 <script lang="ts">
   // An alert in the window (the Swift `NSAlert` / `confirmationDialog`): title, message, an optional accessory
   // (the uninstaller's checkbox), buttons. No default button: Return does nothing, Escape is the cancel button if
-  // there is one.
+  // there is one – unless the alert is not `active` (another alert covers it).
   import type { Snippet } from 'svelte';
 
   let {
     title,
     message = '',
     buttons,
+    active = true,
     children,
-  }: { title: string; message?: string; buttons: ModalButton[]; children?: Snippet } = $props();
+  }: {
+    title: string;
+    message?: string;
+    buttons: ModalButton[];
+    /// False while another alert covers this one: Escape is left to that one.
+    active?: boolean;
+    children?: Snippet;
+  } = $props();
+
+  /// The title's id, unique per alert (two can be shown at once).
+  const uid = $props.id();
+  const titleId = `modal-title-${uid}`;
+  let alert: HTMLDivElement | undefined = $state();
+
+  /// Moves the focus to the primary button (if there is one).
+  export function focusPrimary() {
+    alert?.querySelector<HTMLButtonElement>('.buttons button.primary')?.focus();
+  }
 
   function keydown(event: KeyboardEvent) {
+    if (!active) return;
     if (event.key === 'Escape') {
       const cancel = buttons.find((b) => b.kind === 'cancel');
       if (cancel) {
@@ -33,8 +52,8 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="backdrop">
-  <div class="alert" role="alertdialog" aria-modal="true" aria-labelledby="modal-title">
-    <h1 id="modal-title">{title}</h1>
+  <div class="alert" role="alertdialog" aria-modal="true" aria-labelledby={titleId} bind:this={alert}>
+    <h1 id={titleId}>{title}</h1>
     {#if message}
       <p>{message}</p>
     {/if}

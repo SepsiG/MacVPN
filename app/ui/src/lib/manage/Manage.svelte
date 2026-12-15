@@ -17,6 +17,7 @@
   import { setSharedCredentials } from './sharedStore.svelte';
   import { flushActive } from './session.svelte';
   import Sidebar from './Sidebar.svelte';
+  import SoftEtherWizard from './SoftEtherWizard.svelte';
   import TeamCatalogs from '../catalog/TeamCatalogs.svelte';
   import SystemDetail from './SystemDetail.svelte';
   import PrelogonDetail from './PrelogonDetail.svelte';
@@ -46,6 +47,10 @@
   let openedSeq = 0;
   /// A choice question's pick (the import's shared credential): the option's index.
   let choice = $state(0);
+  /// The SoftEther wizard is open (New → SoftEther…).
+  let softEther = $state(false);
+  /// One of the window's alerts is shown (on top of the wizard, which leaves Escape to it).
+  const covered = $derived(!!(vm?.manage.pending || vm?.manage.question || notice || report));
 
   const selected = $derived(vm?.manage.selected ?? null);
   /// The selected system VPN was removed from macOS: its last row stays shown (read-only).
@@ -164,6 +169,7 @@
     kindsNote={vm?.manage.kindsNote ?? null}
     onselect={(id) => select(id).catch(console.error)}
     onimport={() => importFiles().catch(console.error)}
+    onsoftether={() => (softEther = true)}
     paired={showPaired && !selected}
     pairedCount={vm?.control.clients.length ?? 0}
     onpaired={() => openSection('paired').catch(console.error)}
@@ -228,6 +234,11 @@
     {/if}
   </main>
 </div>
+
+<!-- Before the window's alerts: they stack on top of the wizard, which stays mounted (its form survives). -->
+{#if softEther}
+  <SoftEtherWizard {covered} onclose={() => (softEther = false)} />
+{/if}
 
 {#if vm?.manage.pending}
   <Modal

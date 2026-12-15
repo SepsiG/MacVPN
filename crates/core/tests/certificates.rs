@@ -79,6 +79,40 @@ fn certificate_counts_and_sizes_are_bounded() {
     assert!(x509::parse_der(&vec![0x30; x509::MAX_DER_BYTES + 1]).is_none());
 }
 
+const SE_SELF_SIGNED: &str = include_str!("fixtures/certs/softether-self-signed.pem");
+const SE_SAN_ONLY: &str = include_str!("fixtures/certs/softether-san-only.pem");
+const SE_CHAIN: &str = include_str!("fixtures/certs/softether-chain.pem");
+
+#[test]
+fn the_common_name_the_san_dns_names_and_self_issued_are_read() {
+    let se = &x509::pem_certificates(SE_SELF_SIGNED)[0];
+    assert_eq!(se.subject, "CN=vpn.example.com");
+    assert_eq!(se.common_name.as_deref(), Some("vpn.example.com"));
+    assert_eq!(se.dns_names, ["vpn.example.com"]);
+    assert!(se.self_issued);
+
+    let san = &x509::pem_certificates(SE_SAN_ONLY)[0];
+    assert_eq!(san.subject, "CN=SoftEther VPN Server, O=Example");
+    assert_eq!(san.common_name.as_deref(), Some("SoftEther VPN Server"));
+    assert_eq!(san.dns_names, ["*.example.com", "vpn.example.com"]);
+    assert!(san.self_issued);
+
+    let chain = x509::pem_certificates(SE_CHAIN);
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0].subject, "CN=vpn.example.com");
+    assert_eq!(chain[0].issuer, "CN=SoftEther Test CA, O=Example");
+    assert_eq!(chain[0].serial, "5E");
+    assert!(!chain[0].self_issued);
+    assert!(chain[1].self_issued && chain[1].ca);
+
+    // The older fixtures: a CA is self-issued, a client certificate without a SAN has none.
+    assert!(x509::pem_certificates(CA)[0].self_issued);
+    let client = &x509::pem_certificates(CLIENT_RSA)[0];
+    assert!(!client.self_issued);
+    assert_eq!(client.common_name.as_deref(), Some("client one"));
+    assert!(client.dns_names.is_empty());
+}
+
 #[test]
 fn a_truncated_or_tampered_certificate_never_panics_and_is_refused() {
     let der = x509::first_pem_der(CLIENT_RSA).unwrap();

@@ -41,6 +41,7 @@ pub mod plist_xml;
 pub mod ranking;
 pub mod ras;
 pub mod service_proto;
+pub mod softether;
 pub mod status;
 pub mod store;
 pub mod swift_base64;

@@ -7279,24 +7279,15 @@
     },
     "Subject: %@": {
       "hu": "Tulajdonos: %@",
-      "scope": "app",
-      "only": [
-        "windows"
-      ]
+      "scope": "app"
     },
     "Valid from %@ to %@": {
       "hu": "Érvényes: %@ – %@",
-      "scope": "app",
-      "only": [
-        "windows"
-      ]
+      "scope": "app"
     },
     "SHA-256 fingerprint: %@": {
       "hu": "SHA-256 ujjlenyomat: %@",
-      "scope": "app",
-      "only": [
-        "windows"
-      ]
+      "scope": "app"
     },
     "Trust": {
       "hu": "Megbízom benne",
@@ -8315,6 +8306,150 @@
     "The folder cannot be read": {
       "hu": "A mappa nem olvasható",
       "scope": "core"
+    },
+    "The name is too long or contains a control character.": {
+      "hu": "A név túl hosszú, vagy vezérlőkaraktert tartalmaz.",
+      "scope": "app"
+    },
+    "Enter the host name or IP address of the server (no https://, path or spaces).": {
+      "hu": "Add meg a szerver nevét vagy IP-címét (https://, elérési út és szóköz nélkül).",
+      "scope": "app"
+    },
+    "The port must be a number from 1 to 65535.": {
+      "hu": "A port 1 és 65535 közötti szám legyen.",
+      "scope": "app"
+    },
+    "Enter the HUB name: no @ and no spaces, at most 255 characters.": {
+      "hu": "Add meg a HUB nevét: @ és szóköz nélkül, legfeljebb 255 karakter.",
+      "scope": "app"
+    },
+    "Enter the user name without @HUB and without spaces at the start or end.": {
+      "hu": "Add meg a felhasználónevet @HUB nélkül, az elején és a végén szóköz nélkül.",
+      "scope": "app"
+    },
+    "The password is too long or contains a control character.": {
+      "hu": "A jelszó túl hosszú, vagy vezérlőkaraktert tartalmaz.",
+      "scope": "app"
+    },
+    "The user name and the HUB name together are too long (user@HUB: at most 255 bytes).": {
+      "hu": "A felhasználónév és a HUB neve együtt túl hosszú (felhasználónév@HUB: legfeljebb 255 bájt).",
+      "scope": "app"
+    },
+    "The server sent no certificate.": {
+      "hu": "A szerver nem küldött tanúsítványt.",
+      "scope": "app"
+    },
+    "The server did not send its CA certificate, so the connection cannot be set up automatically. Write an OpenVPN config by hand instead.": {
+      "hu": "A szerver nem küldte el a CA-tanúsítványát, ezért a kapcsolat nem állítható be automatikusan. Írj helyette kézzel OpenVPN-konfigurációt.",
+      "scope": "app"
+    },
+    "Self-signed: only you can check that this is the right server. Compare the fingerprint with the server's administrator.": {
+      "hu": "Saját aláírású: csak te ellenőrizheted, hogy ez a jó szerver. Egyeztesd az ujjlenyomatot a szerver rendszergazdájával.",
+      "scope": "app"
+    },
+    "The certificate is not issued to %@.": {
+      "hu": "A tanúsítványt nem erre a névre állították ki: %@.",
+      "scope": "app"
+    },
+    "The certificate has expired.": {
+      "hu": "A tanúsítvány lejárt.",
+      "scope": "app"
+    },
+    "The certificate is not valid yet.": {
+      "hu": "A tanúsítvány még nem érvényes.",
+      "scope": "app"
+    },
+    "The server's certificate is issued by a CA but does not carry this server name as its common name (CN), so the connection cannot be pinned to this server on every system. Write an OpenVPN config by hand instead.": {
+      "hu": "A szerver tanúsítványát egy CA állította ki, de a köznapi neve (CN) nem ez a szervernév, ezért a kapcsolat nem köthető minden rendszeren ehhez a szerverhez. Írj helyette kézzel OpenVPN-konfigurációt.",
+      "scope": "app"
+    },
+    "The host name was not found. Check the spelling.": {
+      "hu": "A szerver neve nem található. Ellenőrizd a beírást.",
+      "scope": "app"
+    },
+    "Nothing answers on this port (connection refused). Check the port.": {
+      "hu": "Ezen a porton semmi nem válaszol (a kapcsolatot elutasította). Ellenőrizd a portot.",
+      "scope": "app"
+    },
+    "The server did not answer in time.": {
+      "hu": "A szerver nem válaszolt időben.",
+      "scope": "app"
+    },
+    "The server on this port is not a TLS server. Check the port.": {
+      "hu": "Ezen a porton nem TLS-szerver fut. Ellenőrizd a portot.",
+      "scope": "app"
+    },
+    "The certificate could not be read (%@).": {
+      "hu": "A tanúsítványt nem sikerült beolvasni (%@).",
+      "scope": "app"
+    },
+    "The server sent too much certificate data.": {
+      "hu": "A szerver túl sok tanúsítványadatot küldött.",
+      "scope": "app"
+    },
+    "The server's certificate changed since you checked it. Check the new one.": {
+      "hu": "A szerver tanúsítványa megváltozott, mióta ellenőrizted. Nézd meg az újat.",
+      "scope": "app"
+    },
+    "The generated configuration is not valid. Please report this.": {
+      "hu": "A létrehozott konfiguráció nem érvényes. Kérlek, jelezd a hibát.",
+      "scope": "app"
+    },
+    "The user name and password could not be saved, so the connection was not created.": {
+      "hu": "A felhasználónevet és a jelszót nem sikerült menteni, ezért a kapcsolat nem jött létre.",
+      "scope": "app"
+    },
+    "Issuer: %@": {
+      "hu": "Kiállító: %@",
+      "scope": "app"
+    },
+    "SoftEther…": {
+      "hu": "SoftEther…",
+      "scope": "app"
+    },
+    "New SoftEther Connection": {
+      "hu": "Új SoftEther-kapcsolat",
+      "scope": "app"
+    },
+    "Check the Server's Certificate": {
+      "hu": "A szerver tanúsítványának ellenőrzése",
+      "scope": "app"
+    },
+    "Host name or IP address": {
+      "hu": "Szerver neve vagy IP-címe",
+      "scope": "app"
+    },
+    "HUB (virtual hub)": {
+      "hu": "HUB (virtuális hub)",
+      "scope": "app"
+    },
+    "Empty: the host name.": {
+      "hu": "Ha üres: a szerver neve.",
+      "scope": "app"
+    },
+    "Without @HUB: the wizard adds it.": {
+      "hu": "@HUB nélkül: a varázsló hozzáteszi.",
+      "scope": "app"
+    },
+    "Empty: asked when connecting.": {
+      "hu": "Ha üres, csatlakozáskor kéri.",
+      "scope": "app"
+    },
+    "Reading the server's certificate…": {
+      "hu": "A szerver tanúsítványának beolvasása…",
+      "scope": "app"
+    },
+    "Trust and Create": {
+      "hu": "Elfogadás és létrehozás",
+      "scope": "app"
+    },
+    "The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.": {
+      "hu": "A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. Egyeztess a szerver rendszergazdájával, majd hozd létre újra a kapcsolatot.",
+      "scope": "app"
+    },
+    "Checking the certificate and saving…": {
+      "hu": "A tanúsítvány ellenőrzése és mentés…",
+      "scope": "app"
     }
   },
   "version": 1

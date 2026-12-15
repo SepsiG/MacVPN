@@ -1309,6 +1309,10 @@ entry to the backup.
   localized sentence per kind that quotes nothing (lock-screen safe). `worth_retrying` is false for `AuthFailed`
   and `CertificateProblem`. The input is the last 256 KiB of the connection's log through
   `HelperClient::log_source` (the Log tab's source).
+- `failure_reason::classify_with(lines, is_softether)`: a `CertificateProblem` of a config whose first line is
+  `# SoftEther:` becomes `ApprovedCertificateChanged` ("The server's certificate changed or is not the approved
+  one. …"; not retried); `notifications::classify` passes a closure that reads the stored config only then. The
+  row's own failure text (the helper's) is unchanged.
 - `macvpn_app_core::connection_notices`: `Notice::{Connected, Reconnected, Dropped, Failed, NotReconnected,
   ReconnectFailed, DisconnectedHere}`, the tracker that turns manager state changes into notices (connecting /
   awaiting auth → connected; the planner's own connects become "reconnected"), and `content` / `content_named` →
@@ -1717,6 +1721,34 @@ folder.
   `app/ui/src/lib/manage/ManagedSection.svelte`, in the Team catalogs pane of the Connections window.
 - **The importer** comments out `management*` lines (`importer::is_management_directive`) on every import, managed
   or not: the apps run OpenVPN with their own management interface.
+
+### The SoftEther wizard (2.1.21)
+
+Spec `superpowers/specs/2026-12-15-softether-wizard-design.md`, plan `superpowers/plans/2026-12-15-softether-wizard.md`;
+the user docs are section 3.8 of the MacVPN and LinVPN guides, 3.11 of the WinVPN guide, how-to 27 (MacVPN) and 33
+(WinVPN). **New → SoftEther…** creates an ordinary OpenVPN connection (no new kind, no format change,
+`crates/helper` untouched) for a SoftEther server's OpenVPN-compatible TCP listener (default port 5555); SSTP, L2TP
+and the native SoftEther protocol are out of scope. `core::softether` (pure) checks the form
+(`SoftEtherInput::validate`, per field: the host trimmed, a DNS name in ASCII/`xn--` form or an IP literal, a
+name of only decimal or `0x` hex labels that is not dotted IPv4 refused; the password and `user@HUB` at most 255
+bytes without control characters, one management value; an empty name becomes the host), picks the pinned CA
+(`ApprovedChain::from_chain` / `ca_choice`: a self-signed leaf itself, else the top of the chain; a lone
+non-self-signed leaf, and a CA-issued leaf whose CN is not the host, are refused), writes the config
+(`openvpn_config`: first line `# SoftEther: host:port HUB hub` (`CONFIG_MARKER`), `proto tcp-client`,
+`auth-user-pass`, `verify-x509-name <CN> name` for every CA-issued leaf and for a self-signed leaf whose CN is the
+host, `data-ciphers` AES-GCM plus CBC, `data-ciphers-fallback AES-128-CBC`, `auth SHA1`, the CA re-encoded from
+DER inline) and the approval warnings (self-signed, not issued to the host, expired / not valid yet);
+`x509::Certificate` gained `common_name`, `dns_names` and `self_issued` for it.
+`platform-api::curl::peer::CurlPeerCertificates` reads the chain with one curl run (fixed argv: the shared base
+arguments, `--insecure --output <null device> --write-out %{certs}`, 15 s, no retry), exposed as
+`Platform::peer_certificate_reader()`; it runs only on **Next** and **Trust and Create**, nothing polls. app-core's
+`softether_wizard` and `ConnectionsModel::softether_inspect` / `softether_create` (create re-reads the chain; a
+fingerprint other than the approved one returns `SoftEtherError::Changed` with the new approval view instead
+of saving) save through the store
+and the secret writer (`user@HUB`, the password if given). Trust is the user's approval of the SHA-256
+fingerprint; OpenVPN enforces the inline `<ca>` (and the name check) on every connect. Known limitation, for the
+manual real-server round: a server that sends leaf + intermediate without the root pins the intermediate, and
+OpenVPN may fail with "unable to get local issuer certificate".
 
 ### Log caps
 

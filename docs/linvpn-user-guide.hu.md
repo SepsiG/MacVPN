@@ -12,7 +12,7 @@ Amiről ez az útmutató nem ír, az ugyanúgy működik, mint a MacVPN-ben: a s
 
 1. [Telepítés](#1-telepítés) ([Követelmények](#11-követelmények), [A csomag telepítése](#12-a-csomag-telepítése), [A NetworkManager és a VPN-bővítményei](#13-a-networkmanager-és-a-vpn-bővítményei), [Hol tárolja a LinVPN az adataidat](#14-hol-tárolja-a-linvpn-az-adataidat))
 2. [Az ikon, a panel és a Rendszerállapot](#2-az-ikon-a-panel-és-a-rendszerállapot) ([Indítás bejelentkezéskor](#21-indítás-bejelentkezéskor), [Megjelenés](#22-megjelenés), [Értesítések](#23-értesítések), [Hiányzó VPN-bővítmények](#24-hiányzó-vpn-bővítmények))
-3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként) ([OpenVPN](#31-openvpn), [WireGuard](#32-wireguard), [IKEv2](#33-ikev2-strongswan), [L2TP/IPsec és Cisco IPsec](#34-l2tpipsec-és-cisco-ipsec), [Rendszer VPN-ek](#35-rendszer-vpn-ek-a-saját-networkmanager-vpn-jeid), [SSTP](#36-sstp), [„Linuxon nem támogatott”](#37-linuxon-nem-támogatott))
+3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként) ([OpenVPN](#31-openvpn), [WireGuard](#32-wireguard), [IKEv2](#33-ikev2-strongswan), [L2TP/IPsec és Cisco IPsec](#34-l2tpipsec-és-cisco-ipsec), [Rendszer VPN-ek](#35-rendszer-vpn-ek-a-saját-networkmanager-vpn-jeid), [SSTP](#36-sstp), [„Linuxon nem támogatott”](#37-linuxon-nem-támogatott), [SoftEther-szerverek](#38-softether-szerverek))
 4. [Import és export](#4-import-és-export) ([Fájlok megnyitása a Fájlokból](#41-fájlok-megnyitása-a-fájlokból), [Csapatkatalógusok](#42-csapatkatalógusok))
 5. [Csatlakozás](#5-csatlakozás) ([MFA](#51-többlépcsős-hitelesítés-mfa), [Hitelesítő adatok](#52-hitelesítő-adatok-bekérése-csatlakozáskor), [Párosított appok](#53-párosított-appok-vezérlő-api), [Automatikus újracsatlakozás](#54-automatikus-újracsatlakozás), [DNS](#55-dns-csatlakozás-közben), [Kilépés és kijelentkezés](#56-kilépés-kijelentkezés-és-alvás))
 6. [Debug mód és a napló](#6-debug-mód-és-a-napló)
@@ -156,7 +156,7 @@ Egy bővítmény sorában a **Telepítés** pontosan a sorban megnevezett csomag
 
 ## 3. Kapcsolatok felvétele típusonként
 
-Kapcsolatot a **Kapcsolatok** ablakban veszel fel (a panelen **Kapcsolatok kezelése…** vagy **Új kapcsolat / Import…**), pontosan úgy, mint a MacVPN-ben: az **Új** (+) menüben OpenVPN, WireGuard, IKEv2, SSTP, L2TP és Cisco IPsec van, az **Import fájlból…** fájlt importál, a szöveges típusoknak szövegszerkesztőjük van, amely mentéskor ellenőrzi a configot, a jelszavak pedig a széfbe kerülnek, nem a configba (lásd [a MacVPN útmutatóját](user-guide.hu.md#3-kapcsolatok-felvétele-típusonként)).
+Kapcsolatot a **Kapcsolatok** ablakban veszel fel (a panelen **Kapcsolatok kezelése…** vagy **Új kapcsolat / Import…**), pontosan úgy, mint a MacVPN-ben: az **Új** (+) menüben OpenVPN, WireGuard, IKEv2, SSTP, L2TP és Cisco IPsec van (és **SoftEther…**, lásd [3.8](#38-softether-szerverek)), az **Import fájlból…** fájlt importál, a szöveges típusoknak szövegszerkesztőjük van, amely mentéskor ellenőrzi a configot, a jelszavak pedig a széfbe kerülnek, nem a configba (lásd [a MacVPN útmutatóját](user-guide.hu.md#3-kapcsolatok-felvétele-típusonként)).
 
 **A config titkai rejtve vannak**, amíg be nem jelölöd a **Titkok megjelenítése** lehetőséget, és a config alatti **Tanúsítványok** doboz felsorolja a kapcsolat tanúsítványait **Másolás** (az SHA-256 ujjlenyomat) és **PEM másolása** gombbal, mint a MacVPN-ben (lásd [a MacVPN útmutatóját, 3.7](user-guide.hu.md#37-tanúsítványok)).
 
@@ -252,6 +252,29 @@ Hozd létre az **Új → SSTP** menüponttal, vagy importálj egy `.sstp` fájlt
 ### 3.7 „Linuxon nem támogatott”
 
 Az a kapcsolat, amelynek a beállításait a Linux nem tudja futtatni, minden adatát megtartja: továbbra is szerkesztheted, mentheted, exportálhatod, biztonsági mentésbe teheted és megoszthatod, és ugyanez a kapcsolat a MacVPN-ben és a WinVPN-ben működik. Linuxon szürkén, az okkal együtt látszik a listában (**Linuxon nem támogatott: …**, a pontos beállítással), a szerkesztője sárga megjegyzésben mutatja az okot, és a csatlakozás nem indítható. Változtasd meg a beállítást (például töröld a `peer-fingerprint` sort, és használd helyette a szerver CA-ját), vagy kérj a VPN-rendszergazdádtól olyan profilt, amelyben nincs benne. Az okok a [3.1](#31-openvpn), a [3.2](#32-wireguard) és a [3.3](#33-ikev2-strongswan) részben vannak.
+
+### 3.8 SoftEther-szerverek
+
+A SoftEther VPN Server a szokásos portján TCP-n OpenVPN-klienseket is fogad, ezért a LinVPN szokásos OpenVPN-kapcsolatként csatlakozik hozzá. Csak az OpenVPN-protokollt használja: a SoftEther saját protokollja, az SSTP és az L2TP/IPsec nem része ennek a varázslónak. Csak arra van szükséged, amit a szerver rendszergazdája megad: a szerver **nevére** (vagy IP-címére), a **portra** (5555, ha nem mondtak mást; a 443, a 992 és az 1194 is működik, ha a szerver azon is figyel), a **HUB**-ra (virtuális hub), a **felhasználónevedre** és a **jelszavadra**. A szerveren be kell legyen kapcsolva az OpenVPN-funkció (alapból be van).
+
+1. **Új → SoftEther…** (a menüben a típusok után, amikor OpenVPN-kapcsolatot fel lehet venni).
+2. Töltsd ki az űrlapot, például **Szerver neve vagy IP-címe** `vpn.example.com`, **Port** `5555`, **HUB** `VPN`, **Felhasználónév** `alice`:
+   - A **Név** maradhat üresen: ilyenkor a szerver neve lesz.
+   - **Szerver neve vagy IP-címe**: az elején és a végén álló szóközöket elhagyja. Az ékezetes (nemzetközi) nevet `xn--` alakban írd be. A csak számokból (vagy `0x` hexa számokból) álló név, amely nem IPv4-cím, például `192.0.2` vagy `0xc0.0.2.1`, nem fogadható el, mert a rendszer címként olvasná.
+   - **Felhasználónév**: `@HUB` **nélkül**, a varázsló hozzáteszi (`alice@VPN`). A felhasználónév a `@HUB` résszel együtt legfeljebb 255 bájt lehet.
+   - **Jelszó**: ha minden csatlakozáskor meg akarod adni, hagyd üresen. Legfeljebb 255 bájt, vezérlőkarakter nélkül.
+3. A **Tovább** beolvassa a szerver tanúsítványát (néhány másodperc; a **Mégse** leállítja). Ha a név vagy a port rossz, az űrlap megmondja, és megtartja, amit beírtál: a szerver neve nem található, ezen a porton semmi nem válaszol, a porton nem TLS-szerver fut, vagy a szerver nem válaszolt időben.
+4. Ellenőrizd a tanúsítványt: tulajdonos, kiállító, érvényesség és a **SHA-256 ujjlenyomat**. A SoftEther-szervernek általában **saját aláírású** tanúsítványa van, amelyért más nem kezeskedik: egyeztesd az ujjlenyomatot azzal, amelyet a rendszergazdád ad (a SoftEther Server Managerben: **Encryption and Network** → a szervertanúsítvány **Show** gombja). A varázsló akkor is figyelmeztet, ha a tanúsítványt nem a beírt névre állították ki, vagy lejárt (vagy még nem érvényes). A **Vissza** az értékeiddel együtt visszavisz az űrlapra.
+5. Az **Elfogadás és létrehozás** egy szokásos OpenVPN-kapcsolatot ment, és megnyitja a szerkesztőben; a NetworkManager úgy futtatja, mint bármelyik OpenVPN-kapcsolatot. A felhasználónév `alice@VPN` alakban, a jelszó (ha beírtad) a széfben tárolódik. Ha a szerver tanúsítványa a **Tovább** óta megváltozott, semmi nem mentődik: a varázsló az új tanúsítványt mutatja ezzel: **A szerver tanúsítványa megváltozott, mióta ellenőrizted. Nézd meg az újat.** Ellenőrizd újra, mielőtt az **Elfogadás és létrehozás** gombra kattintasz.
+
+**Melyik tanúsítványban bízik meg a kapcsolat.**
+
+- **Saját aláírású** tanúsítványnál (ez a szokásos): **pontosan ebben a tanúsítványban**. A konfigurációban `<ca>`-ként szerepel.
+- **CA** által kiállított tanúsítványnál: a szerver által küldött legfelső tanúsítványban (`<ca>`-ként), a szerver nevének ellenőrzésével együtt (`verify-x509-name`). A varázsló ezt csak akkor fogadja el, ha a tanúsítvány köznapi neve (CN) a beírt szervernév; különben megáll ezzel: **A szerver tanúsítványát egy CA állította ki, de a köznapi neve (CN) nem ez a szervernév, ezért a kapcsolat nem köthető minden rendszeren ehhez a szerverhez. Írj helyette kézzel OpenVPN-konfigurációt.** Akkor is megáll, ha a szerver csak a saját tanúsítványát küldi, a CA-t nem (**A szerver nem küldte el a CA-tanúsítványát, ezért a kapcsolat nem állítható be automatikusan. Írj helyette kézzel OpenVPN-konfigurációt.**). Mindkét esetben kérj `.ovpn` fájlt a rendszergazdától, vagy írd meg magad a konfigurációt (lásd [3.1](#31-openvpn)). Ha a szerver egy köztes CA-t küld, de a gyökeret nem, a csatlakozás `unable to get local issuer certificate` naplósorral meghiúsulhat: ilyenkor a teljes CA-láncot tartalmazó OpenVPN-konfigurációt használj.
+
+A konfiguráció első sora `# SoftEther: vpn.example.com:5555 HUB VPN`, és TCP-t használ (`proto tcp-client`). Az AES-GCM mellett az AES-128-CBC titkosítást is felajánlja `auth SHA1`-gyel, amelyet a titkosítás-egyeztetés nélküli régebbi SoftEther-szerverek használnak (`data-ciphers-fallback AES-128-CBC`); az újabb szerverek az AES-GCM-et választják.
+
+**Ha a szerver tanúsítványa megváltozik.** A csatlakozás nem sikerül, a LinVPN nem próbálja újra, és az értesítés ezt mondja: **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. Egyeztess a szerver rendszergazdájával, majd hozd létre újra a kapcsolatot.** Így tégy: egyeztesd az új ujjlenyomatot a rendszergazdával, töröld a kapcsolatot, és futtasd újra az **Új → SoftEther…** varázslót.
 
 ---
 
@@ -364,6 +387,7 @@ Először olvasd el a kártyán vagy az értesítésben lévő üzenetet, aztán
 - **A kapcsolódáshoz a LinVPN-nek szüksége van a felhasználó futásidejű könyvtárára ($XDG_RUNTIME_DIR).**: a LinVPN nem normál bejelentkezési munkamenetből indult. Indítsd az alkalmazások közül.
 - **Nincs telepítve: NetworkManager …-bővítmény – Rendszerállapot**: lásd [2.4](#24-hiányzó-vpn-bővítmények).
 - **Linuxon nem támogatott: …**: lásd [3.7](#37-linuxon-nem-támogatott).
+- **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. …**: egy **Új → SoftEther…** varázslóval létrehozott kapcsolat már nem a jóváhagyott tanúsítványt kapja. Lásd [3.8](#38-softether-szerverek).
 - **Linuxon az IKEv2-höz legalább 20 karakteres előre megosztott kulcs (PSK) kell…**: kérj hosszabb PSK-t a VPN-rendszergazdádtól, vagy használj EAP-ot vagy tanúsítványt.
 - `AUTH_FAILED: …` a naplóban: a szerver elutasította a felhasználónevet, a jelszót vagy a kódot (lásd [a MacVPN útmutatóját](user-guide.hu.md#71-auth_failed-openvpn)). Az `AUTH_FAILED: no secrets were given (NetworkManager)` azt jelenti, hogy a NetworkManager olyan titkot kért, amely a LinVPN-nek nem volt meg: mentsd el a jelszót (vagy a PSK-t) a kapcsolatban, és csatlakozz újra.
 - `NetworkManager: the VPN plugin did not start (…)`: a bővítmény hiányzik vagy hibás. Nézd meg a sorát a Rendszerállapotban, és telepítsd újra a bővítményt.

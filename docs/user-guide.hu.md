@@ -10,7 +10,7 @@ Rövid, lépésenkénti leírások: [Hogyan használd](how-to.hu.md). Ez az útm
 
 ## Újdonságok a 2.1-ben
 
-A 2.1-es kiadások (2.1.0–2.1.17) hozták a LinVPN-t, a linuxos változatot, a MacVPN-ben pedig ezeket a változásokat:
+A 2.1-es kiadások (2.1.0–2.1.21) hozták a LinVPN-t, a linuxos változatot, a MacVPN-ben pedig ezeket a változásokat:
 
 - **Nyelv beállítása (2.1.3).** A **Beállítások → Nyelv** alatt **Rendszer szerint**, **English** vagy **Magyar** választható, azonnal, újraindítás nélkül. Lásd a nyelvről szóló megjegyzést az elején.
 - **DNS-módok kapcsolatonként (2.1.8, 15-ös root réteg).** Az OpenVPN-, WireGuard- és SSTP-kapcsolatoknak **DNS** részük van: az **Automatikus** (alapértelmezett) az internetes nevekhez a helyi hálózat DNS-ére lép vissza, ha a VPN DNS-e nem oldja fel őket, és szükség esetén ott van a **Teljes**, a **Célzott** és a **Szigorú** mód, a **Saját DNS-szerverek** és a **Saját tartományok** mezővel. A VPN DNS-e már nem íródik a hálózati beállításaidba. Lásd [5.6](#56-dns-kapcsolat-közben).
@@ -22,6 +22,7 @@ A 2.1-es kiadások (2.1.0–2.1.17) hozták a LinVPN-t, a linuxos változatot, a
 - **Stabilabb OpenVPN.** Hálózat nélkül az OpenVPN már nem indul újra másodpercenként százszor (2.1.13); a kapcsolat akkor is felépültnek számít, ha az OpenVPN management-felülete jelenti (2.1.16, 21-es root réteg). Lásd [6.](#6-debug-mód-és-a-napló) és [7.3](#73-időtúllépés).
 - **Felügyelt konfigurációk rendszergazdáknak (2.1.17).** Egy csak rendszergazdák által írható mappába másolt konfigurációkból csak olvasható **Felügyelt** kapcsolatok lesznek. Lásd [17.](#17-felügyelt-konfigurációk-rendszergazdáknak)
 - **Csapatkatalógusok operációs rendszerek között (2.1.17).** A windowsos mentésből visszaállított fájlforrásnál hiba helyett **Ezen a számítógépen nem használható** és **Fájl kiválasztása…** jelenik meg. Lásd [16.1](#161-feliratkozás-egy-katalógusra).
+- **SoftEther-szerverek (2.1.21).** Az **Új → SoftEther…** a szerver nevéből, portjából, a HUB-ból, a felhasználónévből és a jelszóból OpenVPN-kapcsolatot hoz létre egy SoftEther VPN Serverhez, miután ellenőrizted a szervertanúsítvány ujjlenyomatát. Lásd [3.8](#38-softether-szerverek).
 - **21-es root réteg.** 2.0-ról vagy korábbi 2.1-ről frissítve a **Rendszerállapot** egyszer kéri az **Engedélyezés** gombot. Lásd [8.5](#85-frissítés-20-ról).
 
 ## Újdonságok a 2.0.7-ben
@@ -87,7 +88,7 @@ A 2.1-es kiadások (2.1.0–2.1.17) hozták a LinVPN-t, a linuxos változatot, a
 
 1. [Telepítés](#1-telepítés)
 2. [Első indítás és a Rendszerállapot ablak](#2-első-indítás-és-a-rendszerállapot-ablak) ([Megjelenés](#22-megjelenés), [Kapcsolatértesítések](#23-kapcsolatértesítések), [Hiányzó VPN-eszközök](#24-hiányzó-vpn-eszközök))
-3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként)
+3. [Kapcsolatok felvétele típusonként](#3-kapcsolatok-felvétele-típusonként) ([Tanúsítványok](#37-tanúsítványok), [SoftEther-szerverek](#38-softether-szerverek))
 4. [Import és export](#4-import-és-export) ([VPN-fájlok megnyitása a Finderből](#41-vpn-fájlok-megnyitása-a-finderből))
 5. [Csatlakozás](#5-csatlakozás) ([Automatikus újracsatlakozás](#55-automatikus-újracsatlakozás), [DNS kapcsolat közben](#56-dns-kapcsolat-közben))
 6. [Debug mód és a napló](#6-debug-mód-és-a-napló)
@@ -230,7 +231,7 @@ A MacVPN a **Rendszerállapot** ablakban ellenőrzi az egyes kapcsolattípusok e
 Kapcsolatot a **Kapcsolatok** ablakban veszel fel. Megnyitása: menü → **Kapcsolatok kezelése…** vagy **Új kapcsolat / Import…**.
 
 - Bal oldalt a lista: a MacVPN-ben létrehozott kapcsolatok és a **rendszer VPN-ek** (a macOS-ben máshonnan beállított VPN-ek, a nevük alatt **Rendszer-VPN** jelöléssel) egy fában, a mappáiddal együtt, minden mappában a kitűzöttek felül (lásd [5.1](#51-a-kapcsolatok-sorrendje) és [12.](#12-mappák-és-színek)). A lista alatt a **Hitelesítő adatok** (lásd [13.](#13-közös-hitelesítő-adatok)) és a **Párosított appok** (lásd [5.4](#54-párosított-appok-vezérlő-api)) található. A rendszer VPN-eket csak indítani és bontani lehet. L2TP és Cisco IPsec rendszer VPN-nél a közös kulcsot (PSK) is eltárolhatod a MacVPN-ben (lásd [3.5](#35-rendszer-vpn-ek-közös-kulcs-l2tp--cisco-esetén)).
-- Az eszköztár **Új** (+) menüjéből választhatsz típust (OpenVPN, WireGuard, IKEv2, SSTP, L2TP, Cisco IPsec), **Új mappa** vagy **Import fájlból…** pontot. Ugyanitt van a **Teljes biztonsági mentés…** és a **Visszaállítás biztonsági mentésből…** is (lásd [14.](#14-biztonsági-mentés-és-visszaállítás)). Az új kapcsolat sablonnal és „Új OpenVPN”-hez hasonló névvel indul; a névmezőben átnevezheted.
+- Az eszköztár **Új** (+) menüjéből választhatsz típust (OpenVPN, WireGuard, IKEv2, SSTP, L2TP, Cisco IPsec), **SoftEther…** (lásd [3.8](#38-softether-szerverek)), **Új mappa** vagy **Import fájlból…** pontot. Ugyanitt van a **Teljes biztonsági mentés…** és a **Visszaállítás biztonsági mentésből…** is (lásd [14.](#14-biztonsági-mentés-és-visszaállítás)). Az új kapcsolat sablonnal és „Új OpenVPN”-hez hasonló névvel indul; a névmezőben átnevezheted.
 - A kijelölt kapcsolat fejlécében van a **Csatlakozás** / **Bontás**, a **Csatlakozás debug módban**, az export ikon és a törlés ikon (**Törlés**, megerősítéssel). Alatta két fül: **Beállítások** és **Napló**.
 - Ha az állapot nem kérdezhető le (például hiányzik a root réteg), az ablak tetején figyelmeztető sáv jelenik meg egy **Rendszerállapot** gombbal.
 
@@ -411,6 +412,29 @@ A config alatti **Tanúsítványok** doboz a kapcsolat tanúsítványait sorolja
 Minden tanúsítványnál látszik a **Tulajdonos**, a **Kibocsátó**, az **Érvényes ettől** / **Érvényes eddig**, a **Kulcstípus**, a **Sorozatszám**, az **SHA-256 ujjlenyomat** (**Másolás** gombbal) és a helye (**Forrás**). A **PEM másolása** magát a tanúsítványt másolja. A tanúsítvány nyilvános, ezért mindkettő a szokásos vágólapra kerül: az ujjlenyomatot vagy a PEM-et küldd el a rendszergazdának, ha megkérdezi, melyik tanúsítványod van. Privát kulcs itt sosem látszik.
 
 A 30 napon belül lejáró tanúsítványnál **12 nap múlva lejár** (sárga), a lejártnál **Lejárt** (piros) áll. Ilyenkor a kapcsolat sora és fejléce is jelzi: **A tanúsítvány 12 nap múlva lejár** vagy **A tanúsítvány lejárt**. A lejárt tanúsítvány gyakori oka a `TLS handshake failed` hibának: kérj újat a rendszergazdától. A MacVPN nem ellenőrzi a tanúsítvány aláírását és láncát; ezt a VPN-eszköz teszi meg csatlakozáskor.
+
+### 3.8 SoftEther-szerverek
+
+A SoftEther VPN Server a szokásos portján TCP-n OpenVPN-klienseket is fogad, ezért a MacVPN szokásos OpenVPN-kapcsolatként csatlakozik hozzá. Csak az OpenVPN-protokollt használja: a SoftEther saját protokollja, az SSTP és az L2TP/IPsec nem része ennek a varázslónak. Csak arra van szükséged, amit a szerver rendszergazdája megad: a szerver **nevére** (vagy IP-címére), a **portra** (5555, ha nem mondtak mást; a 443, a 992 és az 1194 is működik, ha a szerver azon is figyel), a **HUB**-ra (virtuális hub), a **felhasználónevedre** és a **jelszavadra**. A szerveren be kell legyen kapcsolva az OpenVPN-funkció (alapból be van).
+
+1. **Új → SoftEther…** (a menüben a típusok után, amikor OpenVPN-kapcsolatot fel lehet venni).
+2. Töltsd ki az űrlapot, például **Szerver neve vagy IP-címe** `vpn.example.com`, **Port** `5555`, **HUB** `VPN`, **Felhasználónév** `alice`:
+   - A **Név** maradhat üresen: ilyenkor a szerver neve lesz.
+   - **Szerver neve vagy IP-címe**: az elején és a végén álló szóközöket elhagyja. Az ékezetes (nemzetközi) nevet `xn--` alakban írd be. A csak számokból (vagy `0x` hexa számokból) álló név, amely nem IPv4-cím, például `192.0.2` vagy `0xc0.0.2.1`, nem fogadható el, mert a rendszer címként olvasná.
+   - **Felhasználónév**: `@HUB` **nélkül**, a varázsló hozzáteszi (`alice@VPN`). A felhasználónév a `@HUB` résszel együtt legfeljebb 255 bájt lehet.
+   - **Jelszó**: ha minden csatlakozáskor meg akarod adni, hagyd üresen. Legfeljebb 255 bájt, vezérlőkarakter nélkül.
+3. A **Tovább** beolvassa a szerver tanúsítványát (néhány másodperc; a **Mégse** leállítja). Ha a név vagy a port rossz, az űrlap megmondja, és megtartja, amit beírtál: a szerver neve nem található, ezen a porton semmi nem válaszol, a porton nem TLS-szerver fut, vagy a szerver nem válaszolt időben.
+4. Ellenőrizd a tanúsítványt: tulajdonos, kiállító, érvényesség és a **SHA-256 ujjlenyomat**. A SoftEther-szervernek általában **saját aláírású** tanúsítványa van, amelyért más nem kezeskedik: egyeztesd az ujjlenyomatot azzal, amelyet a rendszergazdád ad (a SoftEther Server Managerben: **Encryption and Network** → a szervertanúsítvány **Show** gombja). A varázsló akkor is figyelmeztet, ha a tanúsítványt nem a beírt névre állították ki, vagy lejárt (vagy még nem érvényes). A **Vissza** az értékeiddel együtt visszavisz az űrlapra.
+5. Az **Elfogadás és létrehozás** egy szokásos OpenVPN-kapcsolatot ment, és megnyitja a szerkesztőben. A felhasználónév `alice@VPN` alakban, a jelszó (ha beírtad) a széfben tárolódik. Ha a szerver tanúsítványa a **Tovább** óta megváltozott, semmi nem mentődik: a varázsló az új tanúsítványt mutatja ezzel: **A szerver tanúsítványa megváltozott, mióta ellenőrizted. Nézd meg az újat.** Ellenőrizd újra, mielőtt az **Elfogadás és létrehozás** gombra kattintasz.
+
+**Melyik tanúsítványban bízik meg a kapcsolat.**
+
+- **Saját aláírású** tanúsítványnál (ez a szokásos): **pontosan ebben a tanúsítványban**. A konfigurációban `<ca>`-ként szerepel.
+- **CA** által kiállított tanúsítványnál: a szerver által küldött legfelső tanúsítványban (`<ca>`-ként), a szerver nevének ellenőrzésével együtt (`verify-x509-name`). A varázsló ezt csak akkor fogadja el, ha a tanúsítvány köznapi neve (CN) a beírt szervernév; különben megáll ezzel: **A szerver tanúsítványát egy CA állította ki, de a köznapi neve (CN) nem ez a szervernév, ezért a kapcsolat nem köthető minden rendszeren ehhez a szerverhez. Írj helyette kézzel OpenVPN-konfigurációt.** Akkor is megáll, ha a szerver csak a saját tanúsítványát küldi, a CA-t nem (**A szerver nem küldte el a CA-tanúsítványát, ezért a kapcsolat nem állítható be automatikusan. Írj helyette kézzel OpenVPN-konfigurációt.**). Mindkét esetben kérj `.ovpn` fájlt a rendszergazdától, vagy írd meg magad a konfigurációt (lásd [3.1](#31-openvpn)). Ha a szerver egy köztes CA-t küld, de a gyökeret nem, a csatlakozás `unable to get local issuer certificate` naplósorral meghiúsulhat: ilyenkor a teljes CA-láncot tartalmazó OpenVPN-konfigurációt használj.
+
+A konfiguráció első sora `# SoftEther: vpn.example.com:5555 HUB VPN`, és TCP-t használ (`proto tcp-client`). Az AES-GCM mellett az AES-128-CBC titkosítást is felajánlja `auth SHA1`-gyel, amelyet a titkosítás-egyeztetés nélküli régebbi SoftEther-szerverek használnak (`data-ciphers-fallback AES-128-CBC`); az újabb szerverek az AES-GCM-et választják.
+
+**Ha a szerver tanúsítványa megváltozik.** A csatlakozás nem sikerül, a MacVPN nem próbálja újra, és az értesítés ezt mondja: **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. Egyeztess a szerver rendszergazdájával, majd hozd létre újra a kapcsolatot.** Így tégy: egyeztesd az új ujjlenyomatot a rendszergazdával, töröld a kapcsolatot, és futtasd újra az **Új → SoftEther…** varázslót.
 
 ## 4. Import és export
 
@@ -766,6 +790,7 @@ Egy megszakadásról vagy sikertelen csatlakozásról szóló értesítés (lás
 | **A szerver befejezte a munkamenetet. Kattints az újra-bejelentkezéshez.** (a 2.1.14-től) | `[mgmt] the server ended the session: a new sign-in is needed` (OpenVPN: a szerver egy futó munkamenetet `AUTH_FAILED`-del zárt le, például egy néhány óra után lejáró bejelentkezést; az előtte álló `[mgmt] the server says: …` sor a szerver saját üzenete) | nem próbálja: kattints az értesítésre, és újra csatlakozik; előjön a bejelentkező vagy kódbekérő ablak |
 | **A szerver elutasította a bejelentkezést.** | `AUTH_FAILED`, `AUTHENTICATION_FAILED` | nem próbálja |
 | **Egy tanúsítványt nem fogadott el a kapcsolat.** | `VERIFY ERROR`, `certificate verify failed` | nem próbálja |
+| **A szerver tanúsítványa megváltozott, vagy nem a jóváhagyott. Egyeztess a szerver rendszergazdájával, majd hozd létre újra a kapcsolatot.** (a 2.1.21-től) | ugyanezek a sorok egy **Új → SoftEther…** varázslóval létrehozott kapcsolatnál (a konfigurációja `# SoftEther:` sorral kezdődik; lásd [3.8](#38-softether-szerverek)) | nem próbálja |
 | **Megszakadt a hálózati kapcsolat.** | `Network is unreachable`, `No route to host` | megpróbálja |
 
 Minden más esetben **Kattints a naplóért.** áll ott (sikertelen csatlakozásnál **Részletek a MacVPN-ben**). Az ok csak útmutatás: a fenti szakaszok minden hibát részletesen leírnak.

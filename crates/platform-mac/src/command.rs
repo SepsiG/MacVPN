@@ -54,6 +54,9 @@ pub struct ProcessCommandRunner {
     cancel: Option<CancelToken>,
     /// `Some`: the child gets exactly these variables (`env_clear` first); `None`: it inherits ours.
     environment: Option<BTreeMap<String, String>>,
+    /// `Some`: at most this many bytes of stdout and of stderr are kept (the rest is still read and dropped, so the
+    /// child never blocks on a full pipe); `None`: everything is kept.
+    output_cap: Option<usize>,
 }
 
 impl Default for ProcessCommandRunner {
@@ -68,12 +71,19 @@ const POLL_INTERVAL_MS: i32 = 20;
 
 impl ProcessCommandRunner {
     pub fn new(timeout: f64) -> Self {
-        ProcessCommandRunner { timeout, cancel: None, environment: None }
+        ProcessCommandRunner { timeout, cancel: None, environment: None, output_cap: None }
     }
 
     /// The same runner, its children getting only `environment` (nothing of the app's environment).
     pub fn with_environment(mut self, environment: BTreeMap<String, String>) -> Self {
         self.environment = Some(environment);
+        self
+    }
+
+    /// The same runner, keeping at most `bytes` of each output stream (like the Windows and Linux runners'
+    /// `OUTPUT_CAP`); the rest is read and dropped.
+    pub fn with_output_cap(mut self, bytes: usize) -> Self {
+        self.output_cap = Some(bytes);
         self
     }
 
@@ -105,7 +115,9 @@ impl CommandRunner for ProcessCommandRunner {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(CommandError::Io)?;
-        let outcome = Job::new(&mut child, stdin, executable).run(self);
+        let mut job = Job::new(&mut child, stdin, executable);
+        job.cap = self.output_cap.unwrap_or(usize::MAX);
+        let outcome = job.run(self);
         // Never leave a running child or a zombie behind if watching it failed (`Child` knows whether it was
         // already reaped, so this cannot signal a reused pid).
         if matches!(outcome, Err(CommandError::Io(_))) {
@@ -127,6 +139,8 @@ struct Job<'a> {
     stderr: Option<std::process::ChildStderr>,
     out: Vec<u8>,
     err: Vec<u8>,
+    /// The most bytes kept of each of `out` and `err`.
+    cap: usize,
 }
 
 enum Stop {
@@ -139,7 +153,18 @@ impl<'a> Job<'a> {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        Job { child, executable, payload, written: 0, stdin, stdout, stderr, out: Vec::new(), err: Vec::new() }
+        Job {
+            child,
+            executable,
+            payload,
+            written: 0,
+            stdin,
+            stdout,
+            stderr,
+            out: Vec::new(),
+            err: Vec::new(),
+            cap: usize::MAX,
+        }
     }
 
     fn run(mut self, runner: &ProcessCommandRunner) -> Result<CommandResult, CommandError> {
@@ -281,11 +306,9 @@ impl<'a> Job<'a> {
                     return;
                 }
                 Ok(n) => {
-                    if stdout {
-                        self.out.extend_from_slice(&buffer[..n]);
-                    } else {
-                        self.err.extend_from_slice(&buffer[..n]);
-                    }
+                    let kept = if stdout { &mut self.out } else { &mut self.err };
+                    let room = self.cap.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buffer[..n.min(room)]);
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => return,

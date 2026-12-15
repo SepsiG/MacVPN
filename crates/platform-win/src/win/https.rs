@@ -9,6 +9,7 @@ use macvpn_platform_api::ReleaseSource;
 use macvpn_platform_api::curl::CommandRunner;
 use macvpn_platform_api::curl::catalog::{CATALOG_MAX_TIME, CurlCatalogFetcher};
 use macvpn_platform_api::curl::http::CurlHttpClient;
+use macvpn_platform_api::curl::peer::{CurlPeerCertificates, PEER_CERT_MAX_TIME};
 
 /// curl's `--max-time` of the release query (`CurlHttpClient::get`).
 const RELEASE_QUERY_MAX_TIME: f64 = 30.0;
@@ -21,6 +22,16 @@ pub(crate) fn catalog_fetcher_with(runner: Box<dyn CommandRunner>) -> CurlCatalo
 /// The production catalog fetcher.
 pub(crate) fn catalog_fetcher() -> CurlCatalogFetcher {
     catalog_fetcher_with(Box::new(WinCurlRunner::new(CATALOG_MAX_TIME + MARGIN_SECS)))
+}
+
+/// The SoftEther wizard's certificate reader over System32's `curl.exe`.
+pub(crate) fn peer_certificates() -> CurlPeerCertificates {
+    CurlPeerCertificates::new(
+        Box::new(WinCurlRunner::new(PEER_CERT_MAX_TIME + MARGIN_SECS)),
+        windows_curl(),
+        format!("WinVPN/{}", env!("CARGO_PKG_VERSION")),
+        "NUL",
+    )
 }
 
 /// GitHub's `releases/latest` through Windows' curl, with WinVPN's MSI for this machine.

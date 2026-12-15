@@ -10,7 +10,7 @@ For short step-by-step instructions, see the [How-to guide](how-to.en.md). This 
 
 ## What's new in 2.1
 
-The 2.1 releases (2.1.0 to 2.1.17) brought LinVPN, the Linux version, and these changes to MacVPN:
+The 2.1 releases (2.1.0 to 2.1.21) brought LinVPN, the Linux version, and these changes to MacVPN:
 
 - **Language setting (2.1.3).** **Settings → Language** chooses **Match System**, **English** or **Magyar**, at once, without a restart. See the language note at the top.
 - **DNS modes per connection (2.1.8, root layer 15).** OpenVPN, WireGuard and SSTP connections have a **DNS** section: **Automatic** (the default) falls back to the local network's DNS for internet names when the VPN's DNS cannot resolve them, and **Full**, **Targeted** and **Strict** are there when you need them, with **Own DNS servers** and **Own domains**. The VPN's DNS is no longer written to your network settings. See [5.6](#56-dns-while-connected).
@@ -22,6 +22,7 @@ The 2.1 releases (2.1.0 to 2.1.17) brought LinVPN, the Linux version, and these 
 - **Steadier OpenVPN.** Without a network, OpenVPN no longer restarts hundreds of times a second (2.1.13); a connection also counts as up when OpenVPN's management interface reports it (2.1.16, root layer 21). See [6](#6-debug-mode-and-the-log) and [7.3](#73-timeout).
 - **Managed configs for administrators (2.1.17).** Configs copied into an admin-only folder become read-only **Managed** connections. See [17](#17-managed-configs-for-administrators).
 - **Team catalogs across operating systems (2.1.17).** A file source restored from a Windows backup shows **Not usable on this computer** and **Choose File…** instead of failing. See [16.1](#161-subscribing-to-a-catalog).
+- **SoftEther servers (2.1.21).** **New → SoftEther…** creates an OpenVPN connection to a SoftEther VPN Server from its host, port, HUB, user name and password, after you check the server certificate's fingerprint. See [3.8](#38-softether-servers).
 - **Root layer 21.** After updating from 2.0 or an earlier 2.1, **System Status** asks once for **Authorize**. See [8.5](#85-upgrading-from-20).
 
 ## What's new in 2.0.7
@@ -87,7 +88,7 @@ The 2.1 releases (2.1.0 to 2.1.17) brought LinVPN, the Linux version, and these 
 
 1. [Installation](#1-installation)
 2. [First launch and the System Status window](#2-first-launch-and-the-system-status-window) ([Appearance](#22-appearance), [Connection notifications](#23-connection-notifications), [Missing VPN tools](#24-missing-vpn-tools))
-3. [Adding connections by type](#3-adding-connections-by-type) ([Certificates](#37-certificates))
+3. [Adding connections by type](#3-adding-connections-by-type) ([Certificates](#37-certificates), [SoftEther servers](#38-softether-servers))
 4. [Import and export](#4-import-and-export) ([Opening VPN files from Finder](#41-opening-vpn-files-from-finder))
 5. [Connecting](#5-connecting) ([Reconnect automatically](#55-reconnect-automatically), [DNS while connected](#56-dns-while-connected))
 6. [Debug mode and the log](#6-debug-mode-and-the-log)
@@ -230,7 +231,7 @@ MacVPN checks the tools of each connection type in **System Status** (Homebrew, 
 You add connections in the **Connections** window. To open it, use the menu: **Manage Connections…** or **New Connection / Import…**.
 
 - The list is on the left: the connections created in MacVPN and the **system VPNs** (VPNs configured elsewhere in macOS, marked **System VPN** under their name) in one tree with your folders, pinned ones on top of each folder (see [5.1](#51-order-of-connections) and [12](#12-folders-and-colours)). Below the list are **Credentials** (see [13](#13-shared-credentials)) and **Paired apps** (see [5.4](#54-paired-apps-control-api)). You can only start and stop system VPNs. For L2TP and Cisco IPsec system VPNs you can also store the shared secret in MacVPN (see [3.5](#35-system-vpns-shared-secret-for-l2tp--cisco)).
-- From the toolbar **New** (+) menu, pick a type (OpenVPN, WireGuard, IKEv2, SSTP, L2TP, Cisco IPsec), **New Folder** or **Import from File…**. The same menu has **Back Up Everything…** and **Restore from Backup…** (see [14](#14-backup-and-restore)). A new connection starts with a template and a name like "New OpenVPN"; rename it in the name field.
+- From the toolbar **New** (+) menu, pick a type (OpenVPN, WireGuard, IKEv2, SSTP, L2TP, Cisco IPsec), **SoftEther…** (see [3.8](#38-softether-servers)), **New Folder** or **Import from File…**. The same menu has **Back Up Everything…** and **Restore from Backup…** (see [14](#14-backup-and-restore)). A new connection starts with a template and a name like "New OpenVPN"; rename it in the name field.
 - The selected connection's header has **Connect** / **Disconnect**, **Connect in Debug Mode**, the export icon and the delete icon (**Delete**, with a confirmation). Below it are two tabs: **Settings** and **Log**.
 - If the status cannot be queried (for example the root layer is missing), a warning banner with a **System Status** button appears at the top of the window.
 
@@ -411,6 +412,29 @@ The **Certificates** box under the config lists the connection's certificates, t
 Each certificate shows its **Subject**, **Issuer**, **Valid from** / **Valid until**, **Key type**, **Serial number**, **SHA-256 fingerprint** (with **Copy**) and where it is (**Source**). **Copy PEM** copies the certificate itself. Certificates are public, so both use the normal clipboard: send the fingerprint or the PEM to your administrator when they ask which certificate you have. A private key is never shown here.
 
 A certificate that expires within 30 days says **Expires in 12 days** (yellow); an expired one says **Expired** (red). The connection's row and header then show **Certificate expires in 12 days** or **Certificate expired**. An expired certificate is a common cause of a `TLS handshake failed` error: ask your administrator for a new one. MacVPN does not check the certificate's signature or chain; the VPN tool does that when it connects.
+
+### 3.8 SoftEther servers
+
+A SoftEther VPN Server also accepts OpenVPN clients over TCP on its normal listener port, so MacVPN connects to it as an ordinary OpenVPN connection. Only the OpenVPN protocol is used: SoftEther's own protocol, SSTP and L2TP/IPsec are not part of this wizard. You need only what the server's administrator gives you: the server's **host name** (or IP address), the **port** (5555 unless told otherwise; 443, 992 and 1194 also work when the server listens there), the **HUB** (virtual hub), your **user name** and **password**. The server's OpenVPN function must be on (it is by default).
+
+1. **New → SoftEther…** (in the menu after the types, whenever OpenVPN connections can be added).
+2. Fill in the form, for example **Host name or IP address** `vpn.example.com`, **Port** `5555`, **HUB** `VPN`, **Username** `alice`:
+   - **Name** may stay empty: the host name is used.
+   - **Host name or IP address**: spaces at the ends are dropped. Type an internationalised name in its `xn--` form. A name made only of numbers (or `0x` hex) that is not an IPv4 address, such as `192.0.2` or `0xc0.0.2.1`, is refused, because the system would read it as an address.
+   - **Username**: **without** `@HUB`, the wizard adds it (`alice@VPN`). The user name with `@HUB` may be at most 255 bytes.
+   - **Password**: leave it empty if you want to be asked for it at every connect. At most 255 bytes, no control characters.
+3. **Next** reads the server's certificate (a few seconds; **Cancel** stops it). If the host or port is wrong, the form says so and keeps what you typed: the host name was not found, nothing answers on the port, the port is not a TLS server, or the server did not answer in time.
+4. Check the certificate: subject, issuer, validity and the **SHA-256 fingerprint**. A SoftEther server usually has a **self-signed** certificate, which nobody else vouches for: compare the fingerprint with the one your administrator gives you (in the SoftEther Server Manager: **Encryption and Network** → **Show** of the server certificate). The wizard also warns when the certificate is not issued to the host you typed, or has expired (or is not valid yet). **Back** returns to the form with your values.
+5. **Trust and Create** saves an ordinary OpenVPN connection and opens it in the editor. Your user name is stored as `alice@VPN`, the password (if you typed one) in the vault. If the server's certificate changed since **Next**, nothing is saved: the wizard shows the new certificate with **The server's certificate changed since you checked it. Check the new one.** Check it again before you click **Trust and Create**.
+
+**Which certificate the connection trusts.**
+
+- A **self-signed** certificate (the usual case): **exactly this certificate**. It is in the config as `<ca>`.
+- A certificate issued by a **CA**: the top certificate the server sent (as `<ca>`), together with a check of the server's name (`verify-x509-name`). The wizard accepts this only when the certificate's common name (CN) is the host you typed; otherwise it stops with **The server's certificate is issued by a CA but does not carry this server name as its common name (CN), so the connection cannot be pinned to this server on every system. Write an OpenVPN config by hand instead.** It also stops when the server sends only its own certificate without the CA (**The server did not send its CA certificate, so the connection cannot be set up automatically. Write an OpenVPN config by hand instead.**). In both cases ask the administrator for an `.ovpn` file, or write the config yourself (see [3.1](#31-openvpn)). When the server sends an intermediate CA but not the root, connecting can fail with `unable to get local issuer certificate` in the log: use an OpenVPN config with the full CA chain then.
+
+The config starts with the line `# SoftEther: vpn.example.com:5555 HUB VPN` and uses TCP (`proto tcp-client`). It offers AES-GCM and also the AES-128-CBC cipher with `auth SHA1`, which older SoftEther servers without cipher negotiation use (`data-ciphers-fallback AES-128-CBC`); newer servers pick AES-GCM.
+
+**When the server's certificate changes.** Connecting fails, MacVPN does not retry, and the notification says **The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.** Do that: check the new fingerprint with the administrator, delete the connection and run **New → SoftEther…** again.
 
 ## 4. Import and export
 
@@ -766,6 +790,7 @@ A notification about a drop or a failure (see [2.3](#23-connection-notifications
 | **The server ended the session. Click to sign in again.** (from 2.1.14) | `[mgmt] the server ended the session: a new sign-in is needed` (OpenVPN: the server ended a running session with `AUTH_FAILED`, for example a sign-in that expires after a few hours; the line before it, `[mgmt] the server says: …`, is the server's own message) | not tried: click the notification to connect again; the sign-in or code window comes up |
 | **The server refused the sign-in.** | `AUTH_FAILED`, `AUTHENTICATION_FAILED` | not tried |
 | **A certificate was not accepted.** | `VERIFY ERROR`, `certificate verify failed` | not tried |
+| **The server's certificate changed or is not the approved one. Check with the server's administrator, then create the connection again.** (from 2.1.21) | the same lines as above, for a connection made with **New → SoftEther…** (its config starts with `# SoftEther:`; see [3.8](#38-softether-servers)) | not tried |
 | **The network connection was lost.** | `Network is unreachable`, `No route to host` | tried |
 
 Anything else gives **Click to see the log.** (**Open MacVPN for details** for a failed connect). The reason is only a hint: the sections above explain each error in full.

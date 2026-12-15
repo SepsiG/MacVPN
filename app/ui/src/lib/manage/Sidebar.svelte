@@ -1,9 +1,10 @@
 <script lang="ts">
   // The connections as a folder tree (spec 3; lib/folders/FolderTree.svelte): per folder its subfolders, then the
-  // pinned rows (reordered by dragging), then the others by use. The "New" menu creates a connection of a kind, a
-  // folder, or imports files. The search field above the tree filters it as you type (manage/search.ts): Cmd+F
-  // focuses it, Up / Down move through the results, Return opens the highlighted one, Escape clears the field and
-  // then leaves it. The footer's sections stay reachable while searching.
+  // pinned rows (reordered by dragging), then the others by use. The "New" menu creates a connection of a kind (or,
+  // with **SoftEther…**, through the SoftEther wizard), a folder, or imports files. The search field above the tree
+  // filters it as you type (manage/search.ts): Cmd+F focuses it, Up / Down move through the results, Return opens the
+  // highlighted one, Escape clears the field and then leaves it. The footer's sections stay reachable while
+  // searching.
   import { api, type Choice, type FolderColor, type Kind, type Row, type TreeRow } from '../api';
   import { i18n, tr } from '../l10n.svelte';
   import { isPrimaryShortcut } from '../keys';
@@ -13,6 +14,7 @@
   import { backupApi } from '../vault/backupApi';
   import { popover } from '../popover';
   import { searchTree, step } from './search';
+  import { softEtherOffered } from './softether';
   import TypeIcon from '../TypeIcon.svelte';
   import { navigationItems, prelogonShown } from '../prelogon';
 
@@ -27,6 +29,7 @@
     kindsNote = null,
     onselect,
     onimport,
+    onsoftether = () => {},
     paired = false,
     pairedCount = 0,
     onpaired,
@@ -57,6 +60,8 @@
     kindsNote?: string | null;
     onselect: (id: string) => void;
     onimport: () => void;
+    /// **SoftEther…**: opens the wizard (offered while OpenVPN connections can be added).
+    onsoftether?: () => void;
     /// The Paired apps section is shown.
     paired?: boolean;
     pairedCount?: number;
@@ -182,6 +187,16 @@
         {#each kinds as kind (kind.value)}
           <button role="menuitem" data-kind={kind.value} onclick={() => create(kind.value)}>{kind.title}</button>
         {/each}
+        {#if softEtherOffered(kinds)}
+          <button
+            role="menuitem"
+            data-action="softether"
+            onclick={() => {
+              menuOpen = false;
+              onsoftether();
+            }}>{tr('SoftEther…')}</button
+          >
+        {/if}
         {#if kinds.length === 0 && kindsNote}
           <p class="note">{kindsNote}</p>
           <button
