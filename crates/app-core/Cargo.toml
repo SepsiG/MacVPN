@@ -48,4 +48,4 @@ libc = "0.2.191"
 macvpn-winsys = { path = "../winsys" }
 # `tests/folder_watch.rs` keeps a deleted root delete-pending (the legacy delete disposition on a handle of its own).
 # The version the workspace already pins (no new crate in Cargo.lock).
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
