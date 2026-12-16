@@ -140,7 +140,7 @@ pub fn write_with_access_raced(
     let mut ours = true;
     let result = (|| {
         file.write_all(data).map_err(|_| cannot_write())?;
-        file.sync_all().map_err(|_| cannot_write())?;
+        fsx::sync_file(&file).map_err(|_| cannot_write())?;
         race(&tmp);
         fsx::set_access(&file, access)
             .map_err(|_| WriteError { message: l10n::tr("Cannot set the permissions: %@", &[Arg::Str(&display)]) })?;

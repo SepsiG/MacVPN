@@ -172,7 +172,7 @@ pub fn shred_file(path: &Path) -> io::Result<()> {
                 file.write_all(&zeros[..n])?;
                 left -= n as u64;
             }
-            file.sync_all()?;
+            fsx::sync_file(&file)?;
         }
     }
     fs::remove_file(path)?;

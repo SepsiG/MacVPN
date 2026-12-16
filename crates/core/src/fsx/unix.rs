@@ -150,6 +150,11 @@ pub(super) fn sync_dir(dir: &Path) {
     }
 }
 
+/// The errnos a filesystem answers a full sync it cannot do with (macOS smbfs: ENOTSUP for `F_FULLFSYNC`).
+pub(super) fn is_sync_unsupported(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP || code == libc::ENOTTY)
+}
+
 /// The errnos that mean "the source cannot be reached right now" (catalog spike decision B2).
 pub(super) fn is_unavailable(e: &io::Error) -> bool {
     matches!(

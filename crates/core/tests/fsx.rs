@@ -356,3 +356,25 @@ mod libc_errno {
     pub const EDEADLK: i32 = if cfg!(target_os = "linux") { 35 } else { 11 };
     pub const ELOOP: i32 = if cfg!(target_os = "linux") { 40 } else { 62 };
 }
+
+/// A network share (macOS smbfs) answers the full sync of `File::sync_all` (`F_FULLFSYNC`) with ENOTSUP: the write
+/// must still succeed there, as the share's own close flushes it. Any other sync error still fails the write.
+#[test]
+fn a_full_sync_the_filesystem_does_not_support_does_not_fail_the_write() {
+    for errno in [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOTTY] {
+        assert!(fsx::tolerate_unsupported_sync(Err(io::Error::from_raw_os_error(errno))).is_ok(), "errno {errno}");
+    }
+    assert!(fsx::tolerate_unsupported_sync(Ok(())).is_ok());
+    for errno in [libc::EIO, libc::ENOSPC, libc::EDQUOT] {
+        let err = fsx::tolerate_unsupported_sync(Err(io::Error::from_raw_os_error(errno))).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(errno));
+    }
+}
+
+#[test]
+fn sync_file_syncs_a_local_file() {
+    let dir = TempDir::new();
+    let mut file = fsx::create_new(&dir.path().join("f"), Access::Private).unwrap();
+    std::io::Write::write_all(&mut file, b"data").unwrap();
+    fsx::sync_file(&file).unwrap();
+}

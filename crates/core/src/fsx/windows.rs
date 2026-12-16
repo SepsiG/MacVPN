@@ -271,6 +271,11 @@ pub(super) fn hard_links(stat: &Stat) -> u64 {
 /// more.
 pub(super) fn sync_dir(_dir: &Path) {}
 
+/// `FlushFileBuffers` has no "not supported" answer to tolerate.
+pub(super) fn is_sync_unsupported(_e: &io::Error) -> bool {
+    false
+}
+
 pub(super) fn is_unavailable(e: &io::Error) -> bool {
     matches!(
         e.raw_os_error(),

@@ -170,6 +170,23 @@ pub fn hard_links(stat: &Stat) -> u64 {
     imp::hard_links(stat)
 }
 
+/// Flushes a written file to stable storage (`File::sync_all`). A filesystem that cannot do it fully counts as done:
+/// macOS's SMB client answers the full sync (`F_FULLFSYNC`) with ENOTSUP, and a team catalog published to a share
+/// failed with "Cannot write" although the folder was writable; the share's own close flushes the data. Every other
+/// error is returned.
+pub fn sync_file(file: &File) -> io::Result<()> {
+    tolerate_unsupported_sync(file.sync_all())
+}
+
+/// The rule of [`sync_file`] on a sync result: "not supported by this filesystem" becomes `Ok`.
+#[doc(hidden)]
+pub fn tolerate_unsupported_sync(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(e) if imp::is_sync_unsupported(&e) => Ok(()),
+        other => other,
+    }
+}
+
 /// Makes a rename in `dir` durable (an fsync of the directory). Best effort: errors are ignored.
 pub fn sync_dir(dir: &Path) {
     imp::sync_dir(dir);
@@ -184,7 +201,7 @@ pub fn atomic_write(path: &Path, data: &[u8], access: Access) -> io::Result<()> 
     let result = (|| {
         let mut file = create_new(&tmp, access)?;
         file.write_all(data)?;
-        file.sync_all()?;
+        sync_file(&file)?;
         drop(file);
         fs::rename(&tmp, path)
     })();
