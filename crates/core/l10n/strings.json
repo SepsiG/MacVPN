@@ -2094,6 +2094,13 @@
       "hu": "Előbb válaszd ki a katalógusfájlt.",
       "scope": "core-rust"
     },
+    "The file panel did not open: macOS did not answer in time. A network share that does not respond can cause this. Check it in Finder, then try again.": {
+      "hu": "A fájlválasztó ablak nem nyílt meg: a macOS nem válaszolt időben. Ezt okozhatja egy nem válaszoló hálózati megosztás. Nézd meg a Finderben, aztán próbáld újra.",
+      "scope": "platform",
+      "only": [
+        "macos"
+      ]
+    },
     "Mount the share first (open it in Files), then choose the file from the mounted folder.": {
       "hu": "Előbb csatold a megosztást (nyisd meg a Fájlokban), aztán a csatolt mappából válaszd ki a fájlt.",
       "scope": "platform",

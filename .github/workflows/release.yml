@@ -405,6 +405,14 @@ jobs:
             TITLE="$TITLE + LinVPN $GITHUB_REF_NAME"
             NOTES+=" LinVPN: a linvpn_X.Y.Z_amd64.deb és a linvpn_X.Y.Z_arm64.deb Debian- és Ubuntu-alapú asztali gépekre (Ubuntu 26.04 vagy újabb). Telepítés rendszergazdaként: sudo apt-get install ./linvpn_X.Y.Z_<arch>.deb. A frissítéseket ugyanazok az offline Ed25519 aláírások védik (linvpn_X.Y.Z_<arch>.deb.sig); a LinVPN a frissítést a rendszer jelszókérésével (pkexec) telepíti. / LinVPN: linvpn_X.Y.Z_amd64.deb and linvpn_X.Y.Z_arm64.deb for Debian and Ubuntu based desktops (Ubuntu 26.04 or newer). Install as an administrator: sudo apt-get install ./linvpn_X.Y.Z_<arch>.deb. Updates are protected by the same offline Ed25519 signatures (linvpn_X.Y.Z_<arch>.deb.sig); LinVPN installs them with the system's password prompt (pkexec)."
           fi
+          # The body leads with this version's changes (docs/release-notes/X.Y.Z.md of the tagged commit): the in-app
+          # update window shows the body as it is, so the generic text alone told users nothing. A missing file fails.
+          V="${GITHUB_REF_NAME#v}"
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/docs/release-notes/$V.md?ref=$GITHUB_SHA" > release-notes.md \
+            || { echo "missing docs/release-notes/$V.md in the tagged commit"; exit 1; }
+          [ -s release-notes.md ] || { echo "docs/release-notes/$V.md is empty"; exit 1; }
+          NOTES="$(cat release-notes.md)"$'\n\n---\n\n'"$NOTES"
           gh release create "$GITHUB_REF_NAME" "${FILES[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

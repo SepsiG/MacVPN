@@ -36,7 +36,8 @@ async fn receive<T: Send + 'static>(rx: mpsc::Receiver<T>) -> Result<T, String> 
 }
 
 /// The files chosen in an open panel on `window` (empty: cancelled). An error when the user chose something the app
-/// cannot read (the platform's [`take_refusal`](macvpn_platform_api::FilePanels::take_refusal)).
+/// cannot read, or the panel could not open (the platform's
+/// [`take_refusal`](macvpn_platform_api::FilePanels::take_refusal)).
 pub async fn choose_files(
     app: &AppHandle,
     state: &AppState,
@@ -59,16 +60,11 @@ pub async fn choose_files(
             }
         })
         .map_err(|e| e.to_string())?;
-    let paths = receive(rx).await?;
-    if paths.is_empty()
-        && let Some(why) = platform::get().file_panels().take_refusal()
-    {
-        return Err(why);
-    }
-    Ok(paths)
+    settle(receive(rx).await?, || platform::get().file_panels().take_refusal())
 }
 
-/// The path chosen in a save panel on `window` (`None`: cancelled).
+/// The path chosen in a save panel on `window` (`None`: cancelled). An error when the panel could not open (macOS:
+/// the system's panel service did not answer, e.g. while a network share hangs).
 pub async fn choose_save_path(
     app: &AppHandle,
     state: &AppState,
@@ -94,5 +90,58 @@ pub async fn choose_save_path(
             }
         })
         .map_err(|e| e.to_string())?;
-    receive(rx).await
+    settle(receive(rx).await?, || platform::get().file_panels().take_refusal())
+}
+
+/// A panel's answer: the chosen path(s), or nothing.
+trait Answer {
+    fn is_nothing(&self) -> bool;
+}
+
+impl Answer for Option<PathBuf> {
+    fn is_nothing(&self) -> bool {
+        self.is_none()
+    }
+}
+
+impl Answer for Vec<PathBuf> {
+    fn is_nothing(&self) -> bool {
+        self.is_empty()
+    }
+}
+
+/// An answer with nothing in it is the platform's refusal when it has one, else a cancel. `refusal` is asked only
+/// for an empty answer, so a choice never turns into an error.
+fn settle<T: Answer>(answer: T, refusal: impl FnOnce() -> Option<String>) -> Result<T, String> {
+    if answer.is_nothing()
+        && let Some(why) = refusal()
+    {
+        return Err(why);
+    }
+    Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_panel_is_nothing() {
+        assert_eq!(settle(None::<PathBuf>, || None), Ok(None));
+        assert_eq!(settle(Vec::<PathBuf>::new(), || None), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_panel_that_could_not_open_is_an_error_not_a_cancel() {
+        let why = || Some("the file panel did not open".to_string());
+        assert_eq!(settle(None::<PathBuf>, why), Err("the file panel did not open".to_string()));
+        assert_eq!(settle(Vec::<PathBuf>::new(), why), Err("the file panel did not open".to_string()));
+    }
+
+    #[test]
+    fn a_chosen_path_wins_and_the_refusal_is_not_asked() {
+        let path = PathBuf::from("/tmp/team.macvpncatalog");
+        let asked = || -> Option<String> { panic!("a chosen path needs no refusal") };
+        assert_eq!(settle(Some(path.clone()), asked), Ok(Some(path)));
+    }
 }

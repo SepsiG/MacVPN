@@ -298,6 +298,10 @@ impl FilePanels for MacFilePanels {
     ) {
         dialogs::choose_save_path(parent.0, suggested, message, done);
     }
+
+    fn take_refusal(&self) -> Option<String> {
+        dialogs::take_refusal()
+    }
 }
 
 /// `UNUserNotificationCenter` (`notifications`).
