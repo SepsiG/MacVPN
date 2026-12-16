@@ -38,7 +38,7 @@ gdk = "=0.18.2"
 zbus = "=5.19.0"
 # The StatusNotifierItem (spike L0-2, variant S). Without ksni's default `tokio` feature, which would switch zbus to
 # tokio for the whole process: `async-io` keeps zbus on its own executor (see zbus above).
-ksni = { version = "=0.3.7", default-features = false, features = ["blocking", "async-io"] }
+ksni = { version = "=0.3.8", default-features = false, features = ["blocking", "async-io"] }
 # The secret agent (L-b Task 14), all three already in Cargo.lock through zbus (no new crate): the one-shot answer to
 # a pending CRV1 request,
 async-channel = "=2.5.0"
