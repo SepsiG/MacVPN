@@ -16,6 +16,9 @@ pub struct PublishSelection {
     pub secrets: BTreeSet<(Uuid, SecretField)>,
     /// The publisher's shared credentials published as credential slots (never their values).
     pub slots: BTreeSet<Uuid>,
+    /// The connections whose own stored user name and password are published as a shared account (spec
+    /// 2026-12-16): opt-in, per connection, never together with a credential slot.
+    pub shared_accounts: BTreeSet<Uuid>,
     /// The inline key material of a selected config the administrator ticked for publishing, one by one (a
     /// config with key material that is not ticked is not published).
     pub inline_secrets: BTreeSet<(Uuid, InlineSecret)>,

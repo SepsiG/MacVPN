@@ -37,6 +37,8 @@ import {
   stepsOf,
   teamKeyGroups,
   toggle,
+  tickedSharedAccounts,
+  withSharedAccount,
   withTick,
 } from './wizard.ts';
 
@@ -79,6 +81,11 @@ async function html(path: string, props: Record<string, unknown>): Promise<strin
   return render(view, { props }).body;
 }
 
+/// The first tag of `out` matching `pattern`, or '' when there is none.
+function tag(out: string, pattern: RegExp): string {
+  return out.match(pattern)?.[0] ?? '';
+}
+
 function button(out: string, cls: string): string {
   const m = new RegExp(`<button[^>]*class="[^"]*\\b${cls}\\b[^"]*"[^>]*>`).exec(out);
   assert.ok(m, `no ${cls} button`);
@@ -86,10 +93,11 @@ function button(out: string, cls: string): string {
 }
 
 const preview = (extra: Partial<PublishPreview> = {}): PublishPreview => ({
-  counts: { folders: 1, connections: 2, slots: 0, secrets: 0 },
+  counts: { folders: 1, connections: 2, slots: 0, secrets: 0, sharedAccounts: 0 },
   personal: [],
   inlineSecrets: [],
   availableSecrets: [],
+  availableSharedAccounts: [],
   availableSlots: [],
   refused: [],
   successorDroppedIn: [],
@@ -103,7 +111,7 @@ const publication: PublicationView = {
   lastPublished: 1_760_000_000,
   fileName: 'Acme VPN.macvpncatalog',
   changed: 0,
-  selection: { folders: ['Work'], connections: ['r1'], secrets: [], slots: [], inlineSecrets: [] },
+  selection: { folders: ['Work'], connections: ['r1'], secrets: [], slots: [], inlineSecrets: [], sharedAccounts: [] },
 };
 
 // MARK: - wizard.ts
@@ -139,7 +147,7 @@ test('a ticked folder brings its subtree, which then cannot be unticked one by o
   assert.equal(toggle(TREE, picked, TREE[3], false), picked, 'a covered row does not change');
   assert.equal(pickedConnections(TREE, TREE, picked), 5);
   const withRoot = toggle(TREE, picked, TREE[9], true);
-  assert.deepEqual(selectionOf(TREE, withRoot, NO_TICKS, null), { folders: ['Work'], connections: ['r1'], secrets: [], slots: [], inlineSecrets: [] });
+  assert.deepEqual(selectionOf(TREE, withRoot, NO_TICKS, null), { folders: ['Work'], connections: ['r1'], secrets: [], slots: [], inlineSecrets: [], sharedAccounts: [] });
   assert.deepEqual([...toggle(TREE, picked, TREE[0], false).folders], []);
 });
 
@@ -180,9 +188,27 @@ test('slots are ticked by default, secrets are not; a saved selection keeps its 
   assert.deepEqual(selectionOf(TREE, NOTHING, ticks, p).secrets, []);
   const unticked = { ...ticks, slots: withTick(ticks.slots, 'S1', false) };
   assert.deepEqual([...defaultSlots(unticked, p, seen, true).slots], [], 'an unticked slot stays unticked');
-  const saved = fromSelection({ folders: [], connections: ['r1'], secrets: [{ item: 'r1', field: 'psk' }], slots: [], inlineSecrets: [] });
+  const saved = fromSelection({ folders: [], connections: ['r1'], secrets: [{ item: 'r1', field: 'psk' }], slots: [], inlineSecrets: [], sharedAccounts: [] });
   assert.deepEqual([...defaultSlots(saved.ticks, p, new Set(), false).slots], []);
   assert.deepEqual(selectionOf(TREE, saved.picked, saved.ticks, p).secrets, [{ item: 'r1', field: 'psk' }]);
+});
+
+test('a shared account is opt-in, sent only when offered, and kept in a saved selection', () => {
+  const p = preview({ availableSharedAccounts: ['r1'] });
+  assert.deepEqual(selectionOf(TREE, NOTHING, NO_TICKS, p).sharedAccounts, [], 'unticked by default');
+  const ticked = withSharedAccount(NO_TICKS, 'r1', true);
+  assert.deepEqual(selectionOf(TREE, NOTHING, ticked, p).sharedAccounts, ['r1']);
+  // A tick the review no longer offers (a linked credential, a removed password) is not sent.
+  const stale = withSharedAccount(ticked, 'gone', true);
+  assert.deepEqual(selectionOf(TREE, NOTHING, stale, p).sharedAccounts, ['r1']);
+  assert.deepEqual([...withSharedAccount(ticked, 'r1', false).sharedAccounts], []);
+  // A slot tick is untouched: a connection with a shared account has no linked credential, so no slot.
+  assert.deepEqual(withSharedAccount({ ...NO_TICKS, slots: new Set(['S1']) }, 'r1', true).slots, new Set(['S1']));
+  const saved = fromSelection({ ...publication.selection!, sharedAccounts: ['r1'] });
+  assert.deepEqual([...saved.ticks.sharedAccounts], ['r1']);
+  assert.deepEqual([...fromSelection({ ...publication.selection!, sharedAccounts: undefined }).ticks.sharedAccounts], [], 'an older backend');
+  assert.equal(tickedSharedAccounts(p, ticked), 1);
+  assert.equal(tickedSharedAccounts(p, stale), 1);
 });
 
 test('the successor warning and the rotation that needs a review first', () => {
@@ -246,7 +272,7 @@ test('the wizard: the review gates on every inline tick and explains the fields'
   assert.doesNotMatch(unticked, /Everyone with the team key can read this secret/, 'shown only once a secret is ticked');
   const ticked = await html('./PublishWizard.svelte', {
     ...props,
-    initialTicks: { secrets: new Set(['r1|psk']), inline: new Set(['w1|wireguardPrivateKey']), slots: new Set(['S1']) },
+    initialTicks: { secrets: new Set(['r1|psk']), inline: new Set(['w1|wireguardPrivateKey']), slots: new Set(['S1']), sharedAccounts: new Set() },
   });
   assert.doesNotMatch(button(ticked, 'next'), /disabled/);
   assert.match(ticked, /Everyone with the team key can read this secret/);
@@ -394,4 +420,46 @@ test('a vault lock takes the catalog sections down: the team key on show leaves 
   assert.match(manage, /<CatalogGate vaultState=\{vm\.vault\.state\}>\s*<TeamCatalogs/);
   assert.match(manage, /<CatalogGate vaultState=\{vm\.vault\.state\}>\s*<Publishing/);
   assert.match(manage, /lockedSection\(/, 'a lock leaves the catalog sections');
+});
+
+test('the wizard: the shared account tick with its warning, in English and Hungarian', async () => {
+  const { setLanguage } = await import('../l10n.svelte.ts');
+  const p = preview({ availableSharedAccounts: ['r1'] });
+  const props = { mode: 'new', rows: ROWS, tree: TREE, onclose: noop, initialStep: 'review', initialPreview: p };
+  const unticked = await html('./PublishWizard.svelte', props);
+  assert.match(unticked, /Team secrets/);
+  assert.match(unticked, /Shared account: user name and password/);
+  assert.doesNotMatch(tag(unticked, /<input[^>]*data-shared-account="r1"[^>]*>/), /checked/, 'off by default');
+  // The warning is always shown next to the tick, with the version members need.
+  assert.match(unticked, /Whoever has the team key also has this password\./);
+  assert.match(unticked, /The VPN server log cannot tell members apart\./);
+  // The order matters: under the old team key a new password would reach the member who left.
+  assert.match(unticked, /When a member leaves, rotate the team key first, then change the VPN password and publish it under the new key\./);
+  assert.match(unticked, /Members need MacVPN 2\.1\.24 or newer/);
+  const ticked = await html('./PublishWizard.svelte', { ...props, initialTicks: withSharedAccount(NO_TICKS, 'r1', true) });
+  assert.match(tag(ticked, /<input[^>]*data-shared-account="r1"[^>]*>/), /checked/);
+  const none = await html('./PublishWizard.svelte', { ...props, initialPreview: preview() });
+  assert.doesNotMatch(none, /Shared account: user name and password/);
+  try {
+    setLanguage('hu');
+    const hu = await html('./PublishWizard.svelte', props);
+    assert.match(hu, /Közös fiók: felhasználónév és jelszó/);
+    assert.match(hu, /Akinél megvan a csapatkulcs, ezt a jelszót is ismeri\./);
+    assert.match(hu, /előbb cseréld le a csapatkulcsot, csak utána változtasd meg a VPN-jelszót/);
+    assert.match(hu, /2\.1\.24/);
+  } finally {
+    setLanguage('en');
+  }
+});
+
+test('a shared account tick asks the backend again: an SSTP user name it replaces needs no tick of its own', async () => {
+  // The backend leaves an SSTP `user=` out of the inline keys while that connection's shared account (or slot) is
+  // ticked, so the review is reloaded on each tick, as for a slot.
+  const wizard = readFileSync(fileURLToPath(new URL('./PublishWizard.svelte', import.meta.url)), 'utf8');
+  assert.match(wizard, /data-shared-account=\{item\}[^>]*onchange=\{\(e\) => tickSharedAccount\(item, e\.currentTarget\.checked\)\}/);
+  const tick = wizard.slice(wizard.indexOf('function tickSharedAccount'));
+  assert.match(tick.slice(0, tick.indexOf('\n  }')), /withSharedAccount\(ticks, item, on\)[\s\S]*loadPreview\(\)/);
+  // Such a preview (the SSTP user replaced) does not block the review.
+  const p = preview({ availableSharedAccounts: ['r1'], inlineSecrets: [] });
+  assert.deepEqual(reviewBlockers(p, withSharedAccount(NO_TICKS, 'r1', true)), []);
 });

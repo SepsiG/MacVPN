@@ -10,6 +10,10 @@
 //! ranking, the user's own secrets, the credential link, and `acknowledged_risky_directives` **only** while the
 //! config is byte-identical (equal config hash); a changed config is acknowledged again.
 //!
+//! Shared accounts (spec 2026-12-16): the catalog's user name and password are provided secrets like a team PSK;
+//! providing them removes the item's credential link (a slot is never published with them), a version without
+//! them deletes them, and unsubscribing deletes the item with its secrets.
+//!
 //! Credential slots (spec 6): each slot gets, at its first link, a new shared credential named after the slot
 //! (suffixed " (<catalog>)", " (<catalog> 2)", … when the name is taken) with an empty username and no password;
 //! the credential prompt fills it at the first connect. A connection with its own stored login is not linked, and a
@@ -346,10 +350,16 @@ impl Run<'_, '_> {
             CatalogOp::SetProvidedSecret { local_id: local, field, secret } => {
                 let key = uuid_string(local);
                 require_owned(tx, &self.catalog, &key, CatalogItemKind::Connection)?;
-                if !matches!(field, SecretField::Psk | SecretField::KeyPassword) {
-                    return Err(mismatch());
-                }
                 let value = self.payload.shared_secrets.get(secret).ok_or_else(mismatch)?;
+                match field {
+                    SecretField::Psk | SecretField::KeyPassword => {}
+                    // A shared account: the catalog's user name and password replace a credential link (theirs
+                    // would win when connecting).
+                    SecretField::Username | SecretField::Password => {
+                        tx.execute("DELETE FROM credential_links WHERE item_id = ?1", [&key])?;
+                    }
+                    SecretField::ClientCert => return Err(mismatch()),
+                }
                 tx.set_secret(&key, *field, value)?;
                 let mut fields = provided(tx, &key)?;
                 fields.insert(*field);

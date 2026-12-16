@@ -412,6 +412,10 @@ pub(crate) fn publication_value(p: &PublicationRecord) -> Result<Value, VaultErr
                 .collect(),
         ),
     );
+    // Only when ticked: a record without shared accounts stays as before.
+    if !p.selection.shared_accounts.is_empty() {
+        sel.insert("sharedAccounts".into(), uuids(&p.selection.shared_accounts));
+    }
     let mut m = Map::new();
     m.insert("name".into(), Value::String(p.name.clone()));
     m.insert("version".into(), Value::from(p.version));
@@ -472,6 +476,10 @@ pub(crate) fn publication_from_value(catalog_id: Uuid, v: &Value) -> Option<Publ
         inline_secrets: match sel.get("inlineSecrets") {
             None => BTreeSet::new(),
             Some(v) => v.as_array()?.iter().map(inline_pair_of).collect::<Option<_>>()?,
+        },
+        shared_accounts: match sel.get("sharedAccounts") {
+            None => BTreeSet::new(),
+            Some(v) => uuid_set(v)?,
         },
     };
     let mut secret_ids = BTreeMap::new();

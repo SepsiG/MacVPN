@@ -351,8 +351,10 @@ fn a_steady_stream_of_requests_still_syncs_within_the_maximum_delay() {
     write(&s.root, "Office.ovpn", A);
     let thread = s.service.start();
 
-    // A request every 100 ms for 1.5 s: the 200 ms debounce alone would never let a sync run.
-    for _ in 0..15 {
+    // A request every 100 ms, never pausing for the 200 ms debounce: only the 600 ms maximum delay can let a sync
+    // run. Requests keep coming until two syncs ran (or a deadline that slow CI runners never reach).
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while s.scans.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
         s.service.request();
         std::thread::sleep(Duration::from_millis(100));
     }

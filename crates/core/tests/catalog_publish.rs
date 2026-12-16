@@ -486,3 +486,129 @@ fn the_payload_version_rises_only_with_dns_settings() {
     assert_eq!(built.payload.version, PAYLOAD_VERSION_DNS);
     assert!(json(&built.payload).contains("\"version\":2"));
 }
+
+// MARK: - shared accounts (spec 2026-12-16)
+
+/// Stores an own user name and password for `item`.
+fn own_login(vault: &mut Vault, item: Uuid, user: &str, password: &str) {
+    vault.set_secret(&key(item), SecretField::Username, user).unwrap();
+    vault.set_secret(&key(item), SecretField::Password, password).unwrap();
+}
+
+#[test]
+fn a_shared_account_is_offered_only_for_an_own_stored_user_name_and_password() {
+    let mut f = fixture();
+    let wg = add(&mut f.vault, 20, "WireGuard", VPNKind::Wireguard, WIREGUARD);
+    let l2tp = add_native(&mut f.vault, 21, "L2TP", "alice");
+    let half = add(&mut f.vault, 22, "Half", VPNKind::Openvpn, OPENVPN);
+    let no_auth = add(&mut f.vault, 23, "No auth", VPNKind::Openvpn, &OPENVPN.replace("auth-user-pass\n", ""));
+    own_login(&mut f.vault, f.loose, "team-user", "team-password");
+    own_login(&mut f.vault, wg, "team-user", "team-password");
+    own_login(&mut f.vault, l2tp, "team-user", "team-password");
+    own_login(&mut f.vault, no_auth, "team-user", "team-password");
+    f.vault.set_secret(&key(half), SecretField::Username, "team-user").unwrap();
+    let sel = select(&[f.offices], &[f.loose, wg, l2tp, half, no_auth]);
+    let pv = preview(&f.vault, &sel).unwrap();
+    // The linked Lab VPN and Office, WireGuard, a user name without a password and OpenVPN without
+    // `auth-user-pass` are not offered.
+    let mut expected = vec![f.loose, l2tp];
+    expected.sort();
+    assert_eq!(pv.available_shared_accounts, expected);
+    assert_eq!(pv.shared_accounts, 0);
+}
+
+#[test]
+fn a_ticked_shared_account_goes_in_as_a_pair_of_team_secrets() {
+    let mut f = fixture();
+    own_login(&mut f.vault, f.loose, "team-user", "team-password");
+    let mut sel = select(&[], &[f.loose, f.office]);
+    sel.slots.insert(f.credential);
+    // Unticked: nothing of it in the payload.
+    let built = build(&f.vault, &sel);
+    assert!(conn(&built.payload, f.loose).secret_refs.is_empty());
+    assert!(!json(&built.payload).contains(&base64("team-password")));
+
+    sel.shared_accounts.insert(f.loose);
+    assert_eq!(preview(&f.vault, &sel).unwrap().shared_accounts, 1);
+    let built = build(&f.vault, &sel);
+    let c = conn(&built.payload, f.loose);
+    let user_id = built.secret_ids[&(f.loose, SecretField::Username)];
+    let password_id = built.secret_ids[&(f.loose, SecretField::Password)];
+    assert_eq!(c.secret_refs, BTreeMap::from([(SecretField::Username, user_id), (SecretField::Password, password_id)]));
+    assert_eq!(c.slot, None);
+    assert_eq!(built.payload.shared_secrets[&user_id].as_str(), "team-user");
+    assert_eq!(built.payload.shared_secrets[&password_id].as_str(), "team-password");
+    // The slot of the linked connection is unaffected.
+    assert_eq!(conn(&built.payload, f.office).slot, Some(f.credential));
+    assert_eq!(macvpn_core::catalog::format::container_format(&built.payload), 2);
+    let debug = format!("{:?}", built.payload);
+    assert!(!debug.contains("team-user") && !debug.contains("team-password"));
+
+    // The ids are kept across publishes; a new password marks the connection changed.
+    let prior = record(&sel, &built);
+    let again = build_payload(&f.vault, &sel, Some(&prior), &FixedEntropy::new(99)).unwrap();
+    assert_eq!(again.secret_ids, built.secret_ids);
+    assert!(changed_since_publish(&f.vault, &prior).unwrap().is_empty());
+    f.vault.set_secret(&key(f.loose), SecretField::Password, "changed-password").unwrap();
+    assert_eq!(changed_since_publish(&f.vault, &prior).unwrap(), BTreeSet::from([f.loose]));
+}
+
+#[test]
+fn a_shared_account_tick_without_an_own_login_is_refused() {
+    let f = fixture();
+    let mut sel = select(&[], &[f.loose, f.lab_vpn]);
+    // Loose has no stored login; Lab VPN is linked to a shared credential.
+    sel.shared_accounts.extend([f.loose, f.lab_vpn]);
+    match build_payload(&f.vault, &sel, None, &FixedEntropy::new(7)) {
+        Err(BuildError::NoSharedAccount(list)) => {
+            let mut expected = vec![f.loose, f.lab_vpn];
+            expected.sort();
+            assert_eq!(list, expected);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_sstp_shared_account_publishes_the_config_user_and_the_stored_password() {
+    let f = fixture();
+    let mut vault = f.vault;
+    let sstp = add(&mut vault, 40, "Office SSTP", VPNKind::Sstp, SSTP);
+    let no_password = add(&mut vault, 41, "No password", VPNKind::Sstp, SSTP);
+    let linked = add(&mut vault, 42, "Linked SSTP", VPNKind::Sstp, SSTP);
+    vault.set_secret(&key(sstp), SecretField::Password, "team-password").unwrap();
+    vault.set_secret(&key(linked), SecretField::Password, "team-password").unwrap();
+    vault.link(&key(linked), f.credential).unwrap();
+    let mut sel = select(&[], &[sstp, no_password, linked]);
+    // Offered for the config's `user=` and a stored password, without a linked shared credential.
+    assert_eq!(preview(&vault, &sel).unwrap().available_shared_accounts, vec![sstp]);
+
+    sel.shared_accounts.insert(sstp);
+    sel.inline_secrets.extend([(no_password, InlineSecret::SstpUser), (linked, InlineSecret::SstpUser)]);
+    // The ticked shared account replaces the inline user tick: it is not asked for.
+    let pv = preview(&vault, &sel).unwrap();
+    assert!(!pv.inline_secrets.contains(&(sstp, InlineSecret::SstpUser)), "{:?}", pv.inline_secrets);
+    assert_eq!(pv.shared_accounts, 1);
+    let built = build(&vault, &sel);
+    let c = conn(&built.payload, sstp);
+    assert!(c.config.contains("user=slot-user\n"), "{}", c.config.as_str());
+    assert!(!c.config.contains("alice.admin"), "no plaintext user name in the config");
+    let user_id = built.secret_ids[&(sstp, SecretField::Username)];
+    let password_id = built.secret_ids[&(sstp, SecretField::Password)];
+    assert_eq!(built.payload.shared_secrets[&user_id].as_str(), "alice.admin");
+    assert_eq!(built.payload.shared_secrets[&password_id].as_str(), "team-password");
+    assert_eq!(c.slot, None);
+    assert_eq!(macvpn_core::catalog::format::container_format(&built.payload), 2);
+
+    // An inline user tick as well does not put the user name back into the config.
+    sel.inline_secrets.insert((sstp, InlineSecret::SstpUser));
+    let built = build(&vault, &sel);
+    assert!(conn(&built.payload, sstp).config.contains("user=slot-user\n"));
+
+    // A new `user=` marks the connection changed.
+    let prior = record(&sel, &built);
+    assert!(changed_since_publish(&vault, &prior).unwrap().is_empty());
+    let c = Connection::with_id(sstp, "Office SSTP", VPNKind::Sstp, now());
+    vault.save_connection(&c, Some(&SSTP.replace("alice.admin", "bob"))).unwrap();
+    assert_eq!(changed_since_publish(&vault, &prior).unwrap(), BTreeSet::from([sstp]));
+}

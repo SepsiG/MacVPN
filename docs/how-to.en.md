@@ -337,7 +337,7 @@ You need from your administrator: a subscription string (`macvpn-sub:…`), or t
 3. If the web server needs it, enter the **Access token**.
 4. Click **Check**. Compare the fingerprint in the preview with the one your administrator gave you by phone or in person. If it differs, stop.
 5. Click **Subscribe**. The connections appear in a folder named after the catalog, with a **Team** badge.
-6. Connect. The first time, MacVPN asks for your own user name and password for each credential slot (for example **Office AD**); tick **Save in vault**.
+6. Connect. The first time, MacVPN asks for your own user name and password for each credential slot (for example **Office AD**); tick **Save in vault**. A connection whose catalog provides a shared account connects without asking.
 
 MacVPN refreshes the catalog at launch, every 15 minutes and on wake; **Refresh now** checks at once. A file source restored from a backup made on Windows (a `Z:\…` or `\\server\share\…` path) shows **Not usable on this computer**: click **Choose File…** and choose the catalog file on this Mac. To leave, select the catalog and click **Unsubscribe…** (connections that are up are disconnected first). To keep a connection for yourself, use **Duplicate as personal connection…** first. Details: [user guide, 16](user-guide.en.md#16-team-catalogs).
 
@@ -350,7 +350,7 @@ MacVPN refreshes the catalog at launch, every 15 minutes and on wake; **Refresh 
 **Publish:**
 1. **Publishing** → **Publish Catalog…**.
 2. Tick the folders and connections to share.
-3. Tick only the team secrets everyone may know (for example a shared PSK). Leave the rest unticked.
+3. Tick only the team secrets everyone may know (for example a shared PSK). Leave the rest unticked. If the whole team signs in with one account, tick **Shared account: user name and password** for that connection (it needs the connection's own saved user name and password; OpenVPN with `auth-user-pass`, L2TP, Cisco IPsec or SSTP, where the user name is the one in its settings); read the warning next to it, and make sure members run 2.1.24 or newer.
 4. Keep the credential slots ticked: members then enter their own user names and passwords.
 5. Fix anything the review lists as refused. For a WireGuard private key, tick that everyone uses the same key, or leave the connection out.
 6. Name the catalog and save `<name>.macvpncatalog`.
@@ -369,7 +369,7 @@ MacVPN refreshes the catalog at launch, every 15 minutes and on wake; **Refresh 
 2. Confirm the file location in the save panel. The new version is published there at once (upload it again for a web server).
 3. Copy the **new team key** (shown only now), click **I Saved It** and type the group.
 4. Send the remaining members the new key (or a new subscription string from **Copy Subscription String…**) through a secure channel. They see **The team key of “…” has changed**, and enter it with **Change team key…** in **Team catalogs**.
-5. Change any team secrets that were in the catalog (for example the PSK on the server), and disable the person's account on the VPN server.
+5. Only now, after the rotation, change any team secrets that were in the catalog (for example the PSK on the server, or the password of a shared account: change it on the server and in the connection on your Mac, then **Publish New Version…**, which goes out under the new key), and disable the person's account on the VPN server. Do not change them before rotating: the rotation is refused while something changed, and a version published under the old key reaches the person who left.
 
 The person who left keeps what they already downloaded, but cannot open any newer version. Details: [user guide, 16.9](user-guide.en.md#169-for-administrators-the-team-key-and-the-subscription-string).
 

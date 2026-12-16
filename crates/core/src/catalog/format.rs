@@ -1,4 +1,4 @@
-//! The catalog file, `<name>.macvpncatalog` (spec 3, plan Task 4). Container version 1, integers big-endian:
+//! The catalog file, `<name>.macvpncatalog` (spec 3, plan Task 4). Container format 1 or 2, integers big-endian:
 //!
 //! ```text
 //! magic         8   b"MVPNCAT1"
@@ -10,8 +10,13 @@
 //! ```
 //!
 //! The header JSON (strict: a duplicate or unknown key is [`CatalogError::BadHeader`]):
-//! `{ "format": 1, "catalog_id", "name", "version", "created", "publisher_key": base64, "publisher_key_id":
+//! `{ "format": 1 | 2, "catalog_id", "name", "version", "created", "publisher_key": base64, "publisher_key_id":
 //! fingerprint text, "successor_key": base64|null, "kdf": "none", "enc": "xchacha20poly1305", "nonce": base64 }`.
+//!
+//! The format is 2 only when a connection carries a shared account (its user name and password as team secrets,
+//! spec 2026-12-16), otherwise 1, byte-identical to before: an app that reads only format 1 stops with
+//! [`CatalogError::NewerFormat`] ("update MacVPN") and never sees a half-understood payload. This build reads both;
+//! a shared account inside a format 1 file is [`InvalidCatalog::Malformed`].
 //!
 //! [`open_catalog`] runs the spec's order of checks exactly, each only after the previous one passed: framing,
 //! header, trust and signature, catalog id, version, decryption, payload validation. Because the signature is
@@ -25,7 +30,8 @@
 
 use super::keys::{AdminKey, Fingerprint, PublisherKey, TeamKey};
 use super::payload::{
-    CatalogFindings, CatalogPayload, InvalidCatalog, decode_unchecked, encode_payload, validate_payload,
+    CatalogFindings, CatalogPayload, InvalidCatalog, decode_unchecked, encode_payload, shared_account_count,
+    validate_payload,
 };
 use crate::date::Date;
 use crate::models::{parse_uuid, uuid_string};
@@ -42,8 +48,15 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub const MAGIC: &[u8; 8] = b"MVPNCAT1";
-/// The container format this build writes and reads.
+/// The container format of a catalog without a shared account (every app with catalogs reads it).
 pub const FORMAT: u32 = 1;
+/// The container format of a catalog with at least one shared account; the newest this build reads.
+pub const FORMAT_SHARED_ACCOUNT: u32 = 2;
+
+/// The container format `payload` is written with ([`FORMAT`] unless it carries a shared account).
+pub fn container_format(payload: &CatalogPayload) -> u32 {
+    if shared_account_count(payload) > 0 { FORMAT_SHARED_ACCOUNT } else { FORMAT }
+}
 pub const SIGNATURE_DOMAIN: &[u8] = b"macvpn-catalog-v1\n";
 pub const AAD_DOMAIN: &[u8] = b"macvpn-catalog-v1|payload\n";
 pub const MAX_CATALOG_BYTES: usize = 8 * 1024 * 1024;
@@ -345,7 +358,7 @@ fn parse_header(bytes: &[u8]) -> Result<CatalogHeader, CatalogError> {
     // The format first, from a plain parse: a newer header may have other keys.
     let plain: Value = serde_json::from_slice(bytes).map_err(|_| CatalogError::BadHeader)?;
     let format = plain.get("format").and_then(Value::as_u64).ok_or(CatalogError::BadHeader)?;
-    if format > u64::from(FORMAT) {
+    if format > u64::from(FORMAT_SHARED_ACCOUNT) {
         return Err(CatalogError::NewerFormat(u32::try_from(format).unwrap_or(u32::MAX)));
     }
     let tree = parse_strict(bytes).ok_or(CatalogError::BadHeader)?;
@@ -368,7 +381,7 @@ fn decode_header(v: &Value) -> Option<CatalogHeader> {
     };
     let kdf = m["kdf"].as_str()?.to_string();
     let enc = m["enc"].as_str()?.to_string();
-    let ok = format == FORMAT
+    let ok = (FORMAT..=FORMAT_SHARED_ACCOUNT).contains(&format)
         && valid_name(&name)
         && version >= 1
         && kdf == KDF_NONE
@@ -492,6 +505,9 @@ pub fn open_catalog(bytes: &[u8], req: &OpenRequest) -> Result<OpenedCatalog, Ca
     // 7. The payload.
     let payload = decode_unchecked(&plaintext)?;
     let findings = validate_payload(&payload)?;
+    if header.format < container_format(&payload) {
+        return Err(CatalogError::Invalid(InvalidCatalog::Malformed));
+    }
     Ok(OpenedCatalog { header, payload, findings, signed_by_successor, content_hash: Sha256::digest(bytes).into() })
 }
 
@@ -514,7 +530,7 @@ pub fn seal_catalog(
     let mut nonce = [0u8; NONCE_LEN];
     e.fill(&mut nonce).map_err(|e| CatalogError::Io(e.to_string()))?;
     let header = CatalogHeader {
-        format: FORMAT,
+        format: container_format(payload),
         catalog_id: input.catalog_id,
         name: input.name,
         version: input.version,

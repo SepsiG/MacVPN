@@ -9,7 +9,7 @@ use macvpn_core::ranking::{ConnectionRanking, ConnectionRankingStore};
 use macvpn_core::store::ConnectionStore;
 use macvpn_core::system_otp::SystemOTPStore;
 use macvpn_core::vault::{DeleteMode, FolderColor, FolderNode, SystemItem};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -99,6 +99,8 @@ pub struct TeamManaged {
     pub profile_outdated: bool,
     /// The applied version's config hash: what a native profile is built from (compare-and-clear of the mark).
     pub config_hash: Option<String>,
+    /// The team secrets the catalog provides for it (a PSK, a key password): never the member's to change.
+    pub provided_secrets: BTreeSet<SecretField>,
 }
 
 impl ConnectionRepository for ConnectionStore {

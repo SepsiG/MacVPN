@@ -212,6 +212,7 @@ impl ConnectionRepository for VaultConnections {
             catalog: owner.catalog_name,
             profile_outdated: owner.profile_outdated,
             config_hash: owner.config_hash,
+            provided_secrets: owner.provided_secrets,
         })
     }
 

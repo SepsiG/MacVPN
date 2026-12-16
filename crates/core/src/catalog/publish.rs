@@ -9,6 +9,10 @@
 //!   item that no longer exists is dropped.
 //! - **Team secrets:** only a stored PSK or key password of a selected connection is offered, and none is included
 //!   unless ticked. A published secret keeps its id across publishes (`PublicationRecord::secret_ids`).
+//! - **Shared accounts** (spec 2026-12-16): a selected connection of a [`shared_account_kind`] with its own stored,
+//!   non-empty user name (for SSTP: its config's `user=`) **and** password and no linked shared credential is offered; ticked
+//!   ([`PublishSelection::shared_accounts`]), both go in as team secrets. Such a connection has no credential, so
+//!   it never has a slot too. A tick for a connection that cannot offer one is [`BuildError::NoSharedAccount`].
 //! - **Credential slots:** the shared credential linked to a selected connection is offered with its id and name,
 //!   never its user name or password. An unticked slot leaves its connections without one.
 //! - **Refusals:** every connection the payload validation would refuse (inline user names and passwords,
@@ -17,9 +21,11 @@
 //! - **Inline key material** ([`InlineSecret`]: a WireGuard private or preshared key, an OpenVPN client key,
 //!   `<tls-auth>`, `<tls-crypt>`, `<tls-crypt-v2>`, `<secret>`) is published as is, so each one needs an explicit
 //!   tick in [`PublishSelection::inline_secrets`] ([`BuildError::Unacknowledged`]).
-//! - **SSTP user:** with a ticked credential slot the config's `user=` is published as
-//!   [`super::selection::SSTP_SLOT_USER`] (the subscriber's slot user goes in at connect); without one the user
-//!   name is published only with an explicit tick ([`InlineSecret::SstpUser`]).
+//! - **SSTP user:** with a ticked credential slot or a ticked shared account the config's `user=` is published as
+//!   [`super::selection::SSTP_SLOT_USER`] (the subscriber's slot user, or the shared account's user name, goes in
+//!   at connect); otherwise the user name is published only with an explicit tick ([`InlineSecret::SstpUser`]).
+//!   An SSTP shared account is the config's `user=` and the stored password; it replaces the inline tick (that
+//!   tick is then neither asked for nor applied).
 //! - **Item hashes:** a SHA-256 per published item over what the catalog carries for it (name, kind, folder,
 //!   colour, config, native settings, OTP setting, slot, included secrets), for the "published in catalog X (vN)"
 //!   badge ([`changed_since_publish`]). They are stored in the encrypted vault only.
@@ -28,7 +34,7 @@
 
 use super::payload::{
     CatalogConnection, CatalogFolder, CatalogPayload, CredentialSlot, InvalidCatalog, PersonalField, check_connection,
-    payload_version, personal_fields, validate_payload,
+    payload_version, personal_fields, shared_account_kind, validate_payload,
 };
 use super::selection::{InlineSecret, PublishSelection, SSTP_SLOT_USER};
 use crate::models::{SecretField, VPNKind, parse_uuid, uuid_string};
@@ -57,6 +63,10 @@ pub struct PublishPreview {
     pub inline_secrets: Vec<(Uuid, InlineSecret)>,
     /// Stored PSKs and key passwords that can be ticked.
     pub available_secrets: Vec<(Uuid, SecretField)>,
+    /// Selected connections whose own user name and password can be published as a shared account, sorted.
+    pub available_shared_accounts: Vec<Uuid>,
+    /// The ticked shared accounts the selection would publish now.
+    pub shared_accounts: usize,
     /// (credential id, credential name, selected connections linked to it), sorted by name.
     pub available_slots: Vec<(Uuid, String, usize)>,
     /// Connections that cannot be published, and why.
@@ -78,6 +88,9 @@ pub enum BuildError {
     Refused(Vec<(Uuid, InvalidCatalog)>),
     /// Inline key material that was not ticked.
     Unacknowledged(Vec<(Uuid, InlineSecret)>),
+    /// A ticked shared account of a connection without its own stored user name and password (or with a linked
+    /// shared credential, or of a kind that cannot have one).
+    NoSharedAccount(Vec<Uuid>),
     /// The whole payload is refused (a cap, a name).
     Invalid(InvalidCatalog),
     Vault(VaultError),
@@ -92,6 +105,9 @@ impl fmt::Display for BuildError {
             BuildError::NotSelectable(_) => f.write_str("a selected item cannot be published"),
             BuildError::Refused(list) => write!(f, "{} connections cannot be published", list.len()),
             BuildError::Unacknowledged(list) => write!(f, "{} inline keys are not confirmed", list.len()),
+            BuildError::NoSharedAccount(list) => {
+                write!(f, "{} connections have no user name and password to share", list.len())
+            }
             BuildError::Invalid(e) => e.fmt(f),
             BuildError::Vault(e) => e.fmt(f),
             BuildError::Io(message) => f.write_str(message),
@@ -138,6 +154,8 @@ struct DraftConnection {
     credential: Option<(Uuid, String)>,
     /// Stored, non-empty PSK and key password.
     secrets: BTreeMap<SecretField, Zeroizing<String>>,
+    /// The own stored, non-empty user name and password a shared account would publish.
+    account: Option<[(SecretField, Zeroizing<String>); 2]>,
     personal: Vec<PersonalField>,
     inline: Vec<InlineSecret>,
     refused: Option<InvalidCatalog>,
@@ -252,7 +270,35 @@ fn draft_connection(
             secrets.insert(field, value);
         }
     }
-    Ok(DraftConnection { c, credential, secrets, personal, inline, refused })
+    let account = if credential.is_none() && shared_account_kind(kind, &c.config) {
+        let own = |field| vault.secret(&key, field).map(|v| v.filter(|v| !v.is_empty()));
+        let user = if kind == VPNKind::Sstp { sstp_user(&c.config) } else { own(SecretField::Username)? };
+        match (user, own(SecretField::Password)?) {
+            (Some(user), Some(password)) => Some([(SecretField::Username, user), (SecretField::Password, password)]),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Ok(DraftConnection { c, credential, secrets, account, personal, inline, refused })
+}
+
+/// An SSTP config's own `user=`: none when empty or already the slot placeholder.
+fn sstp_user(config: &str) -> Option<Zeroizing<String>> {
+    let user = Zeroizing::new(SSTPConfig::parse(config).user);
+    (!user.is_empty() && user.as_str() != SSTP_SLOT_USER).then_some(user)
+}
+
+/// The config with its SSTP `user=` replaced by [`SSTP_SLOT_USER`] (the user name goes in at connect).
+fn with_slot_user(config: &str) -> Zeroizing<String> {
+    let mut parsed = SSTPConfig::parse(config);
+    parsed.user = SSTP_SLOT_USER.to_string();
+    Zeroizing::new(parsed.serialized())
+}
+
+/// Whether the connection's own login is published as a ticked shared account.
+fn account_ticked(dc: &DraftConnection, sel: &PublishSelection) -> bool {
+    dc.account.is_some() && sel.shared_accounts.contains(&dc.c.id) && !slot_ticked(dc, sel)
 }
 
 /// Whether the connection's credential is published as a ticked slot.
@@ -260,11 +306,11 @@ fn slot_ticked(dc: &DraftConnection, sel: &PublishSelection) -> bool {
     dc.credential.as_ref().is_some_and(|(cid, _)| sel.slots.contains(cid))
 }
 
-/// The inline values of a connection that need an explicit tick: an SSTP `user=` does not when a slot is ticked
-/// (it is replaced then).
+/// The inline values of a connection that need an explicit tick: an SSTP `user=` does not when a slot or a shared
+/// account is ticked (it is replaced then).
 fn needs_tick<'a>(dc: &'a DraftConnection, sel: &PublishSelection) -> impl Iterator<Item = InlineSecret> + 'a {
-    let slot = slot_ticked(dc, sel);
-    dc.inline.iter().copied().filter(move |s| !(slot && *s == InlineSecret::SstpUser))
+    let replaced = slot_ticked(dc, sel) || account_ticked(dc, sel);
+    dc.inline.iter().copied().filter(move |s| !(replaced && *s == InlineSecret::SstpUser))
 }
 
 /// Attaches the ticked slots and secrets; `secret_id` names each included secret.
@@ -280,23 +326,23 @@ fn finish(
     let mut connections = Vec::with_capacity(d.connections.len());
     for mut dc in d.connections {
         let id = dc.c.id;
+        let account_ticked = account_ticked(&dc, sel);
         if let Some((cid, name)) = dc.credential.as_ref().filter(|(cid, _)| sel.slots.contains(cid)) {
             dc.c.slot = Some(*cid);
             slots.insert(*cid, name.clone());
-            if dc.c.kind == VPNKind::Sstp {
-                // The publisher's user name stays here: the subscriber's slot user goes in at connect.
-                let mut parsed = SSTPConfig::parse(&dc.c.config);
-                if !parsed.user.is_empty() {
-                    parsed.user = SSTP_SLOT_USER.to_string();
-                    dc.c.config = Zeroizing::new(parsed.serialized());
-                }
-            }
+        }
+        // The publisher's SSTP user name stays here: the subscriber's slot user, or the shared account's user name
+        // (a team secret), goes in at connect.
+        if dc.c.kind == VPNKind::Sstp
+            && (dc.c.slot.is_some() || account_ticked)
+            && !SSTPConfig::parse(&dc.c.config).user.is_empty()
+        {
+            dc.c.config = with_slot_user(&dc.c.config);
         }
         let mut included = BTreeMap::new();
-        for (field, value) in dc.secrets {
-            if !sel.secrets.contains(&(id, field)) {
-                continue;
-            }
+        let ticked = dc.secrets.into_iter().filter(|(field, _)| sel.secrets.contains(&(id, *field)));
+        let account = dc.account.filter(|_| account_ticked);
+        for (field, value) in ticked.chain(account.into_iter().flatten()) {
             let sid = secret_id(id, field)?;
             dc.c.secret_refs.insert(field, sid);
             secret_ids.insert((id, field), sid);
@@ -412,6 +458,12 @@ pub fn preview(vault: &Vault, sel: &PublishSelection) -> Result<PublishPreview, 
                 ticked_slots.insert(*cid);
             }
         }
+        if dc.account.is_some() {
+            out.available_shared_accounts.push(id);
+            if sel.shared_accounts.contains(&id) {
+                out.shared_accounts += 1;
+            }
+        }
         if let Some(e) = dc.refused {
             out.refused.push((id, e));
         }
@@ -447,6 +499,15 @@ pub fn build_payload(
         .collect();
     if !unacknowledged.is_empty() {
         return Err(BuildError::Unacknowledged(unacknowledged));
+    }
+    let no_account: Vec<Uuid> = d
+        .connections
+        .iter()
+        .filter(|dc| sel.shared_accounts.contains(&dc.c.id) && dc.account.is_none())
+        .map(|dc| dc.c.id)
+        .collect();
+    if !no_account.is_empty() {
+        return Err(BuildError::NoSharedAccount(no_account));
     }
     let built = finish(d, sel, |c, f| match prior.and_then(|p| p.secret_ids.get(&(c, f))) {
         Some(id) => Ok(*id),

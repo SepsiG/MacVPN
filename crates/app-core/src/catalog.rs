@@ -31,7 +31,9 @@ use crate::vault::VaultLifecycle;
 use macvpn_core::catalog::format::{CatalogError, CatalogErrorKind, OpenRequest, OpenedCatalog, Trust, open_catalog};
 use macvpn_core::catalog::ids::{CatalogItemKind, local_id, root_folder_id};
 use macvpn_core::catalog::keys::{Fingerprint, TeamKey};
-use macvpn_core::catalog::payload::{CatalogConnection, CatalogPayload, PAYLOAD_VERSION, payload_version};
+use macvpn_core::catalog::payload::{
+    CatalogConnection, CatalogPayload, PAYLOAD_VERSION, payload_version, shared_account_count,
+};
 use macvpn_core::catalog::planner::{ApplySummary, LocalCatalog, plan_apply, plan_pending, plan_unsubscribe};
 use macvpn_core::catalog::source::CatalogSource;
 use macvpn_core::catalog::subscription::SubscriptionString;
@@ -39,7 +41,7 @@ use macvpn_core::importer;
 use macvpn_core::l10n::{self, Arg};
 use macvpn_core::managed::payload::BuiltPayload;
 use macvpn_core::managed::{MANAGED_CATALOG_ID, MANAGED_ROOT_NAME};
-use macvpn_core::models::{parse_uuid, uuid_string};
+use macvpn_core::models::{SecretField, parse_uuid, uuid_string};
 use macvpn_core::vault::{
     ApplyContext, SourceValidators, SubscriptionRecord, SubscriptionStatus, UnsubscribeReport, Vault, VaultError,
 };
@@ -119,8 +121,10 @@ pub struct CatalogPreview {
     pub slots: Vec<String>,
     /// Connections with risky directives (each subscriber acknowledges them).
     pub risky: usize,
-    /// Team secrets the catalog carries.
+    /// Team secrets the catalog carries (PSKs, key passwords), without the shared accounts.
     pub team_secrets: usize,
+    /// Connections with a shared account (the team's user name and password).
+    pub shared_accounts: usize,
 }
 
 fn serialize_uuid<S: serde::Serializer>(id: &Uuid, s: S) -> Result<S::Ok, S::Error> {
@@ -129,6 +133,17 @@ fn serialize_uuid<S: serde::Serializer>(id: &Uuid, s: S) -> Result<S::Ok, S::Err
 
 fn serialize_fingerprint<S: serde::Serializer>(f: &Fingerprint, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&f.to_text())
+}
+
+/// The shared secrets of `p` that are not a shared account's user name or password.
+fn team_secret_count(p: &CatalogPayload) -> usize {
+    let account: HashSet<&Uuid> = p
+        .connections
+        .iter()
+        .flat_map(|c| [SecretField::Username, SecretField::Password].map(|f| c.secret_refs.get(&f)))
+        .flatten()
+        .collect();
+    p.shared_secrets.keys().filter(|id| !account.contains(id)).count()
 }
 
 /// A verified first download waiting for the user's confirmation: the opened catalog and the secrets, wiped on
@@ -291,6 +306,10 @@ pub struct CatalogBadge {
     /// of the JSON when `false`, so a team catalog's badge serializes as before (the 1.4.0 view model fixture).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
+    /// The catalog provides the connection's user name and password (a shared account): "Create from
+    /// connection…" never offers it. Left out of the JSON when `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shared_account: bool,
 }
 
 // MARK: - texts
@@ -767,7 +786,8 @@ impl CatalogService {
             folders: p.folders.len(),
             slots: p.credential_slots.iter().map(|s| s.name.clone()).collect(),
             risky: opened.findings.risky.values().filter(|f| !f.is_empty()).count(),
-            team_secrets: p.shared_secrets.len(),
+            team_secrets: team_secret_count(p),
+            shared_accounts: shared_account_count(p),
         };
         Ok((preview, PendingSubscription { input, opened, validators, created: Instant::now() }))
     }
@@ -1469,6 +1489,8 @@ impl CatalogService {
                                 pending_removal: owner.pending_removal,
                                 profile_outdated: owner.profile_outdated,
                                 managed: owner.catalog_id == MANAGED_CATALOG_ID,
+                                shared_account: owner.provided_secrets.contains(&SecretField::Username)
+                                    || owner.provided_secrets.contains(&SecretField::Password),
                             },
                         );
                     }

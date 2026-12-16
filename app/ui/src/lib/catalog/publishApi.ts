@@ -36,6 +36,8 @@ export interface SelectionInput {
   secrets: SecretChoice[];
   slots: string[];
   inlineSecrets: InlineChoice[];
+  /// Connections published with a shared account (their own user name and password); absent from an older backend.
+  sharedAccounts?: string[];
 }
 
 export interface PublicationView {
@@ -82,13 +84,15 @@ export interface SlotChoice {
 
 /// The wizard's review of a selection.
 export interface PublishPreview {
-  counts: { folders: number; connections: number; slots: number; secrets: number };
+  counts: { folders: number; connections: number; slots: number; secrets: number; sharedAccounts: number };
   /// `sstpUser`, `nativeAccount`, `wireguardPrivateKey`, `openvpnInlineKey`.
   personal: ItemField[];
   /// Each needs its own tick.
   inlineSecrets: ItemField[];
   /// `psk` / `keypass` stored for a selected connection: opt-in.
   availableSecrets: ItemField[];
+  /// Connections whose own user name and password can be published as a shared account: opt-in.
+  availableSharedAccounts: string[];
   availableSlots: SlotChoice[];
   /// `inlineCredentials`, `config`, `nativeSettings`, `configTooLarge`, `connectionName`, `invalid`.
   refused: ItemField[];

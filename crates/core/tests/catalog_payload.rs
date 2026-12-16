@@ -5,7 +5,7 @@ use macvpn_core::catalog::payload::{
     CatalogCollection, CatalogConnection, CatalogFolder, CatalogPayload, CredentialSlot, InvalidCatalog,
     MAX_CATALOG_CONFIG_BYTES, MAX_CATALOG_CONNECTIONS, MAX_CATALOG_FOLDERS, MAX_CONNECTION_NAME_CHARACTERS,
     MAX_CREDENTIAL_SLOTS, MAX_SHARED_SECRETS, PAYLOAD_VERSION, PAYLOAD_VERSION_DNS, PersonalField, decode_payload,
-    encode_payload, personal_fields, validate_payload,
+    encode_payload, personal_fields, shared_account, shared_account_count, validate_payload,
 };
 use macvpn_core::importer;
 use macvpn_core::models::{NativeSettings, OTPSeparator, OTPSetting, SecretField, VPNKind};
@@ -295,10 +295,7 @@ fn slot_rules() {
 #[test]
 fn secret_rules() {
     let mut p = sample();
-    p.connections[0].secret_refs.insert(SecretField::Password, id(300));
-    assert_eq!(invalid(&p), InvalidCatalog::SecretField);
-    let mut p = sample();
-    p.connections[0].secret_refs.insert(SecretField::Username, id(300));
+    p.connections[0].secret_refs.insert(SecretField::ClientCert, id(300));
     assert_eq!(invalid(&p), InvalidCatalog::SecretField);
     let mut p = sample();
     p.connections[0].secret_refs.insert(SecretField::KeyPassword, id(999));
@@ -523,4 +520,82 @@ fn dns_settings_travel_in_the_catalog_only_when_set() {
         let bad = text.replacen(from, to, 1);
         assert!(decode_payload(bad.as_bytes()).is_err(), "{bad}");
     }
+}
+
+// MARK: - shared accounts (spec 2026-12-16)
+
+/// The sample with a shared account (user name and password) on the given connection, without its slot.
+fn with_shared_account(index: usize) -> CatalogPayload {
+    let mut p = sample();
+    p.connections[index].slot = None;
+    p.connections[index].secret_refs.insert(SecretField::Username, id(310));
+    p.connections[index].secret_refs.insert(SecretField::Password, id(311));
+    p.shared_secrets.insert(id(310), Zeroizing::new("team-user".to_string()));
+    p.shared_secrets.insert(id(311), Zeroizing::new("team-password".to_string()));
+    p
+}
+
+#[test]
+fn a_shared_account_is_valid_on_the_kinds_that_sign_in_with_a_user_name_and_password() {
+    // OpenVPN with `auth-user-pass`, L2TP and Cisco IPsec.
+    for index in [0, 4, 5] {
+        let p = with_shared_account(index);
+        validate_payload(&p).unwrap_or_else(|e| panic!("{index}: {e:?}"));
+        let bytes = encode_payload(&p).unwrap();
+        assert_eq!(decode_payload(&bytes).unwrap(), p, "{index}");
+        assert!(shared_account(&p.connections[index]));
+        assert_eq!(shared_account_count(&p), 1);
+    }
+    assert_eq!(shared_account_count(&sample()), 0);
+}
+
+#[test]
+fn an_sstp_shared_account_is_valid_when_the_config_carries_the_slot_placeholder() {
+    let mut p = with_shared_account(3);
+    p.connections[3].config = Zeroizing::new(importer::template(VPNKind::Sstp).replace("user=", "user=slot-user"));
+    validate_payload(&p).unwrap();
+    let bytes = encode_payload(&p).unwrap();
+    assert_eq!(decode_payload(&bytes).unwrap(), p);
+    assert!(shared_account(&p.connections[3]));
+    // Still strict: the whole pair, never with a slot.
+    let mut half = p.clone();
+    half.connections[3].secret_refs.remove(&SecretField::Username);
+    assert_eq!(invalid(&half), InvalidCatalog::SharedAccount { connection: id(4) });
+    let mut slotted = p.clone();
+    slotted.connections[3].slot = Some(id(200));
+    assert_eq!(invalid(&slotted), InvalidCatalog::SharedAccount { connection: id(4) });
+    // A user name the SSTP config could not carry would fail every connect, with nothing the member could fix.
+    for bad in ["CORP\\alice", "alice smith"] {
+        let mut wrong = p.clone();
+        wrong.shared_secrets.insert(id(310), Zeroizing::new(bad.to_string()));
+        assert_eq!(invalid(&wrong), InvalidCatalog::SharedAccount { connection: id(4) }, "{bad}");
+    }
+}
+
+#[test]
+fn a_shared_account_is_a_pair_without_a_slot() {
+    let mut p = with_shared_account(0);
+    p.connections[0].secret_refs.remove(&SecretField::Password);
+    assert_eq!(invalid(&p), InvalidCatalog::SharedAccount { connection: id(1) });
+    let mut p = with_shared_account(0);
+    p.connections[0].secret_refs.remove(&SecretField::Username);
+    assert_eq!(invalid(&p), InvalidCatalog::SharedAccount { connection: id(1) });
+    let mut p = with_shared_account(0);
+    p.connections[0].slot = Some(id(200));
+    assert_eq!(invalid(&p), InvalidCatalog::SharedAccount { connection: id(1) });
+}
+
+#[test]
+fn a_shared_account_is_refused_where_the_sign_in_is_not_a_stored_user_name_and_password() {
+    // WireGuard (no sign-in), IKEv2 (not covered: its EAP identity is in the config), and SSTP whose config still
+    // carries a real `user=` (the member would connect as that user, not as the shared account's).
+    for index in [1, 2, 3] {
+        let p = with_shared_account(index);
+        let id = p.connections[index].id;
+        assert_eq!(invalid(&p), InvalidCatalog::SharedAccount { connection: id }, "{index}");
+    }
+    // OpenVPN without `auth-user-pass`.
+    let mut p = with_shared_account(0);
+    p.connections[0].config = Zeroizing::new(OPENVPN.replace("auth-user-pass\n", ""));
+    assert_eq!(invalid(&p), InvalidCatalog::SharedAccount { connection: id(1) });
 }

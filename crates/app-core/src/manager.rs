@@ -2145,11 +2145,19 @@ impl ConnectionManager {
             client_cert.as_deref().map(|s| s.as_str()),
         ));
         drop(client_cert);
-        // A team SSTP connection on its credential slot: the slot's user name goes into `user=` (asked when empty).
-        let team_sstp =
-            c.kind == VPNKind::Sstp && self.deps.secrets.credential_for(&c.id).is_some_and(|r| r.team.is_some());
+        // A team SSTP connection on its credential slot, or whose `user=` is the slot placeholder (the member's own
+        // user name, another credential's or the team catalog's shared account): that user name goes into `user=`
+        // (asked when empty and not provided by the catalog).
+        let team_sstp = c.kind == VPNKind::Sstp
+            && (self.deps.secrets.credential_for(&c.id).is_some_and(|r| r.team.is_some())
+                || crate::editor::sstp_user_is_slot(&config));
         if team_sstp {
             required.fields.insert(CredentialField::Username);
+        }
+        // What a team catalog provides (a shared account, a team PSK) is never asked, not even after a sign-in
+        // failure: the prompt would offer to save over the catalog's value (spec 2026-12-16).
+        if let Some(team) = self.deps.store.team_managed(&c.id) {
+            required.fields.retain(|f| !team.provided_secrets.contains(&secret_field(*f)));
         }
         let mut retry = false;
         loop {

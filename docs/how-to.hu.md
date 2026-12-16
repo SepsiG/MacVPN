@@ -337,7 +337,7 @@ Amit a rendszergazdától kapsz: egy feliratkozási kódot (`macvpn-sub:…`), v
 3. Ha a webszerver kéri, add meg a **Hozzáférési token** mezőt.
 4. Kattints az **Ellenőrzés** gombra. Vesd össze az előnézetben látható ujjlenyomatot azzal, amit a rendszergazda telefonon vagy személyesen mondott. Ha eltér, állj meg.
 5. Kattints a **Feliratkozás** gombra. A kapcsolatok a katalógus nevét viselő, **Csapat** jelvényes mappában jelennek meg.
-6. Csatlakozz. Az első alkalommal a MacVPN minden közös belépési adat helyéhez (például **Office AD**) bekéri a saját felhasználónevedet és jelszavadat; jelöld be a **Mentés a széfbe** négyzetet.
+6. Csatlakozz. Az első alkalommal a MacVPN minden közös belépési adat helyéhez (például **Office AD**) bekéri a saját felhasználónevedet és jelszavadat; jelöld be a **Mentés a széfbe** négyzetet. Ha a katalógus közös fiókot ad egy kapcsolathoz, az kérdés nélkül csatlakozik.
 
 A MacVPN induláskor, 15 percenként és ébredéskor frissíti a katalógust; a **Frissítés most** azonnal ellenőriz. A Windowson készült mentésből visszaállított fájlforrásnál (`Z:\…` vagy `\\server\share\…` útvonal) **Ezen a számítógépen nem használható** áll: kattints a **Fájl kiválasztása…** gombra, és válaszd ki a katalógusfájlt ezen a Macen. Kilépéshez válaszd ki a katalógust, és kattints a **Leiratkozás…** gombra (a fennálló kapcsolatokat előbb bontja). Ha egy kapcsolatot magadnak megtartanál, előbb használd a **Másolat saját kapcsolatként…** pontot. Részletek: [útmutató, 16.](user-guide.hu.md#16-csapatkatalógusok)
 
@@ -350,7 +350,7 @@ A MacVPN induláskor, 15 percenként és ébredéskor frissíti a katalógust; a
 **Közzététel:**
 1. **Közzététel** → **Katalógus közzététele…**.
 2. Jelöld be a megosztandó mappákat és kapcsolatokat.
-3. Csak azokat a csapattitkokat jelöld be, amelyeket mindenki ismerhet (például egy közös PSK-t). A többit hagyd üresen.
+3. Csak azokat a csapattitkokat jelöld be, amelyeket mindenki ismerhet (például egy közös PSK-t). A többit hagyd üresen. Ha az egész csapat egyetlen fiókkal jelentkezik be, jelöld be annál a kapcsolatnál a **Közös fiók: felhasználónév és jelszó** jelölőt (ehhez a kapcsolatnak saját mentett felhasználónév és jelszó kell; `auth-user-pass` OpenVPN, L2TP, Cisco IPsec vagy SSTP kapcsolatnál, SSTP-nél a beállításaiban megadott felhasználónévvel); olvasd el a mellette lévő figyelmeztetést, és ügyelj rá, hogy a tagoknál 2.1.24 vagy újabb verzió fusson.
 4. A közös belépési adatok helyeit hagyd bejelölve: így a tagok a saját felhasználónevüket és jelszavukat adják meg.
 5. Javítsd, amit az áttekintés elutasítottként listáz. WireGuard privát kulcsnál jelöld be, hogy mindenki ugyanazt a kulcsot használja, vagy hagyd ki a kapcsolatot.
 6. Nevezd el a katalógust, és mentsd el a `<név>.macvpncatalog` fájlt.
@@ -369,7 +369,7 @@ A MacVPN induláskor, 15 percenként és ébredéskor frissíti a katalógust; a
 2. Erősítsd meg a fájl helyét a mentési ablakban. Az új verzió azonnal oda kerül (webszervernél töltsd fel újra).
 3. Másold ki az **új csapatkulcsot** (csak most látszik), kattints az **Elmentettem** gombra, és írd be a kért csoportot.
 4. Küldd el a maradó tagoknak az új kulcsot (vagy egy új kódot a **Feliratkozási kód másolása…** ponttal) biztonságos csatornán. Náluk megjelenik: **A(z) „…” csapatkulcsa megváltozott**, és a **Csapatkatalógusok** részben a **Csapatkulcs cseréje…** gombbal adják meg.
-5. Változtasd meg a katalógusban lévő csapattitkokat (például a szerveren a PSK-t), és tiltsd le a távozó fiókját a VPN-szerveren.
+5. Csak most, a csere után változtasd meg a katalógusban lévő csapattitkokat (például a szerveren a PSK-t vagy egy közös fiók jelszavát: a szerveren és a gépeden lévő kapcsolatban is, majd **Új verzió közzététele…**, amely már az új kulccsal megy ki), és tiltsd le a távozó fiókját a VPN-szerveren. A csere előtt ne módosítsd őket: amíg valami változott, a csere elutasításra kerül, a régi kulccsal közzétett verzió pedig a távozóhoz is eljut.
 
 Aki távozott, megtartja, amit már letöltött, de egyetlen újabb verziót sem tud megnyitni. Részletek: [útmutató, 16.9](user-guide.hu.md#169-rendszergazdáknak-a-csapatkulcs-és-a-feliratkozási-kód)
 

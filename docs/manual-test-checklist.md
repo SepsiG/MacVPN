@@ -1289,10 +1289,24 @@ Automatikus: a `scripts/build-dmg.sh` release gate-je (az `mvpn`-ben nincs `MVPN
 - [ ] Egy rossz ujjlenyomattal → „A katalógust más kulcs írta alá, mint amelynek az ujjlenyomatát megadtad.”, semmi nem tárolódik; ujjlenyomat nélkül nem lehet feliratkozni
 - [ ] **Feliratkozás** → „Acme VPN” mappa **Csapat** jelvénnyel, benne a színes almappa; a menüben is
 - [ ] A szerkesztőben a név, a config, a mappa és a szín le van tiltva („A(z) „Acme VPN” csapatkatalógus kezeli”); a kitűzés, a saját szín („A csapat színének használata” visszaállítja) és a mappa csukása működik
+- [ ] A szerkesztőben a saját bejelentkezés szerkeszthető: „Saját felhasználónév és jelszó” / „Hitelesítő adat: …” választó, felhasználónév és jelszó (L2TP/Cisco: Fióknév, SSTP közös belépési hellyel: Felhasználónév); a Mentés csak ezeket tárolja; a katalógus által adott PSK / kulcsjelszó, az OTP és a DNS le van tiltva
 - [ ] Első csatlakozás az OpenVPN-nel → a bekérő ablak: „Office AD („Acme VPN” csapatkatalógus) — …”, **Mentés a széfbe** → a **Hitelesítő adatok** részben az „Office AD” kitöltve; a második, ugyanezt a helyet használó kapcsolat kérdés nélkül csatlakozik
 - [ ] Az L2TP profil telepítése egyszer kér jóváhagyást; a fióknév a hely felhasználóneve
 - [ ] Az SSTP kapcsolat a hely felhasználónevével jelentkezik be (szerveroldali napló), a tárolt config `user=` sora nem változott
 - [ ] **Másolat saját kapcsolatként…** → „<név> (saját)” a legfelső szinten, szerkeszthető, nincs Csapat jelvény; a katalógus kapcsolata változatlan
+
+### Közös fiók (2.1.24)
+- [ ] A-n egy `auth-user-pass` OpenVPN kapcsolat saját mentett felhasználónévvel és jelszóval (nem közös hitelesítő adathoz kötve): a **Csapattitkok** kártyán megjelenik a **Közös fiók: felhasználónév és jelszó** jelölő, alapból üresen, mellette mindig a figyelmeztetés és a „2.1.24 vagy újabb” szöveg; közös hitelesítő adathoz kötött, csak felhasználónévvel mentett és WireGuard kapcsolatnál nem jelenik meg
+- [ ] Bejelölés nélkül közzétéve a fájl fejléce `"format":1` (`head -c 400 <fájl> | strings`), bejelölve `"format":2`; `grep -a -c '<a jelszó>' <fájl>` → 0
+- [ ] B-n (2.1.24) az előnézetben „Közös fiókok: 1”; feliratkozás után a kapcsolat kérdés nélkül csatlakozik a közös fiókkal (szerveroldali napló)
+- [ ] B szerkesztőjében a felhasználónév, a jelszó és a „Felhasználónév és jelszó” választó le van tiltva, mellettük „A csapatkatalógus adja”; közös fiók nélküli kapcsolatnál a saját bejelentkezés továbbra is szerkeszthető
+- [ ] Rossz jelszóval (A-n a szerveren megváltoztatva, még nem közzétéve) B csatlakozása hibával áll meg, a bekérő ablak nem nyílik meg és semmit nem ment
+- [ ] A új jelszóval új verziót tesz közzé → B a frissítés után az új jelszóval csatlakozik; a közös fiókot kivéve közzétéve → B-n a felhasználónév és a jelszó törlődik, a következő csatlakozás rákérdez
+- [ ] Egy 2.1.23-as tag ugyanerre a katalógusra: „A csapatkatalógust újabb MacVPN készítette.”, semmi nem változik
+- [ ] Leiratkozás után B széfjében nem marad a közös fiókból semmi
+- [ ] Távozó tag: A előbb **Csapatkulcs cseréje…** (változatlan állapotban), csak utána jelszócsere és **Új verzió közzététele…** → a régi csapatkulccsal az új verzió nem nyílik meg; fordított sorrendben a csere elutasításra kerül
+- [ ] B-n a **Hitelesítő adatok** → **Létrehozás kapcsolatból…** listájában a közös fiókos kapcsolat nem szerepel, és egy azonos bejelentkezésű saját kapcsolatnál sem ajánlja fel egyezésként
+- [ ] SSTP: A-n egy SSTP kapcsolat `user=` felhasználónévvel és mentett jelszóval (nem közös hitelesítő adathoz kötve) → megjelenik a **Közös fiók** jelölő; bejelölve a **Az SSTP felhasználónév közzététele** jelölés eltűnik, a közzétett fájlban a felhasználónév nincs benne (`grep -a -c '<felhasználónév>' <fájl>` → 0); B (MacVPN és WinVPN) kérdés nélkül, a csapat felhasználónevével csatlakozik (szerveroldali napló), a szerkesztőben a **Felhasználónév** és a jelszó le van tiltva, mellettük „A csapatkatalógus adja”, a tárolt config `user=slot-user` marad
 
 ### B: feliratkozás HTTPS-en át, tokennel
 - [ ] Második feliratkozás a HTTPS-forrásra a tokennel (egy másik katalógussal, vagy az elsőről leiratkozva) → működik; token nélkül „hozzáférés megtagadva (ellenőrizd a hozzáférési tokent)”

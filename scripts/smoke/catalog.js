@@ -7,7 +7,8 @@
 //                 fingerprint to compare, "Subscribe" disabled until the comparison is ticked; no key in the DOM);
 //   subscribe   – ticked and subscribed: the detail (status, fingerprint), the Team badge on the catalog's folder and
 //                 its connections in the tree;
-//   readonly    – a team connection's editor: the "Managed by" note, the disabled config, the risky checkbox active;
+//   readonly    – a team connection's editor: the "Managed by" note and the own sign-in line, the disabled config, the
+//                 risky checkbox active;
 //                 its context menu (no "Move to Top Level", "Duplicate as personal connection…" there); a drag refused
 //                 with its reason;
 //   update      – (the driver wrote version 2) "Refresh now": the outcome line, the renamed and the added connection;
@@ -87,7 +88,11 @@
       const row = await waitFor(() => rowNamed('Smoke Team A'));
       row.querySelector('button').click();
       const note = await waitFor(() => $('.readonly-note'), 10000);
-      checks.note = note?.textContent.trim() === t('Managed by the team catalog “Smoke Catalog”', 'A(z) „Smoke Catalog” csapatkatalógus kezeli');
+      checks.note =
+        note?.querySelector('.readonly-text > span:first-child')?.textContent.trim() ===
+        t('Managed by the team catalog “Smoke Catalog”', 'A(z) „Smoke Catalog” csapatkatalógus kezeli');
+      // The member's own sign-in stays editable (2.1.24): the note says so.
+      checks.ownSignIn = note?.querySelector('.readonly-own')?.textContent.trim() === t('Your own sign-in can be changed here; the rest comes from the team catalog.', 'A saját bejelentkezésedet itt módosíthatod; a többit a csapatkatalógus adja.');
       checks.configDisabled = !!$('textarea.config')?.matches(':disabled');
       const risky = $('.risky input[type=checkbox]');
       checks.riskyActive = !!risky && !risky.matches(':disabled');

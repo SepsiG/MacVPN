@@ -18,7 +18,7 @@ use macvpn_core::catalog::selection::PublishSelection;
 use macvpn_core::catalog::source::CatalogSource;
 use macvpn_core::catalog::subscription::parse_subscription;
 use macvpn_core::date::Date;
-use macvpn_core::models::{Connection, VPNKind, uuid_string};
+use macvpn_core::models::{Connection, SecretField, VPNKind, uuid_string};
 use macvpn_core::vault::{AdminKeyRole, FixedEntropy, KdfParams, MemoryKeyStore};
 use std::collections::BTreeSet;
 use std::fs;
@@ -461,4 +461,45 @@ fn the_backup_seed_is_removed_only_after_the_written_file_opens_with_the_passwor
     assert!(result.is_err(), "{result:?}");
     assert!(a.vault.with_read(|v| v.admin_key(AdminKeyRole::Backup)).unwrap().is_some(), "the seed stays");
     assert!(a.publisher.admin_keys().unwrap().iter().all(|k| !k.offline));
+}
+
+// MARK: - shared accounts (spec 2026-12-16)
+
+#[test]
+fn a_ticked_shared_account_is_published_as_format_2_and_refused_without_an_own_login() {
+    let a = admin();
+    a.publisher.generate_admin_key(AdminKeyRole::Primary).unwrap();
+    a.vault
+        .with(|v| {
+            v.set_secret(&uuid_string(&a.office), SecretField::Username, "team-user")?;
+            v.set_secret(&uuid_string(&a.office), SecretField::Password, "team-password")
+        })
+        .unwrap();
+    let mut selection = a.selection();
+    selection.shared_accounts.insert(a.office);
+    let preview = a.publisher.preview(&selection).unwrap();
+    assert_eq!((preview.available_shared_accounts.clone(), preview.shared_accounts), (vec![a.office], 1));
+
+    let input = |selection: PublishSelection| PublishInput {
+        catalog_id: None,
+        name: "Acme VPN".into(),
+        selection,
+        path: a.path("acme.macvpncatalog"),
+    };
+    // The Lab connection has no own user name and password: the tick is refused, nothing is written.
+    let mut wrong = selection.clone();
+    wrong.shared_accounts.insert(a.lab);
+    assert_eq!(a.publisher.publish(input(wrong)).unwrap_err(), PublishError::NoSharedAccount(vec![a.lab]));
+    assert!(!a.path("acme.macvpncatalog").exists());
+
+    let first = a.publisher.publish(input(selection)).unwrap();
+    let opened = open(&a.path("acme.macvpncatalog"), &team(&first), a.fingerprint(AdminKeyRole::Primary)).unwrap();
+    assert_eq!(opened.header.format, 2);
+    let office = opened.payload.connections.iter().find(|c| c.id == a.office).unwrap();
+    let value = |field| opened.payload.shared_secrets[&office.secret_refs[&field]].as_str().to_string();
+    assert_eq!(value(SecretField::Username), "team-user");
+    assert_eq!(value(SecretField::Password), "team-password");
+    let saved = &a.publisher.publications().unwrap()[0].selection;
+    assert_eq!(saved.shared_accounts, vec![uuid_string(&a.office)]);
+    assert!(!a.log_text().contains("team-password"));
 }

@@ -3,9 +3,9 @@
   // folder brings its subtree; system VPNs and team catalog items are not offered); 2. the review – the counts, the
   // refused connections with their reasons (fix them first), the warning when the announced successor key would be
   // dropped, a tick for each key inside a config (the WireGuard private key's tick is "Everyone with this catalog
-  // uses the same WireGuard key"), the personal fields explained, the stored team secrets as opt-in ticks and the
-  // credential slots (ticked by default, without user names or passwords); 3. the name (a new catalog only);
-  // 4. the save panel (in the backend); 5. the result – the version and the fingerprint, and the team key shown
+  // uses the same WireGuard key"), the personal fields explained, the stored team secrets and shared accounts (with
+  // their warning) as opt-in ticks and the credential slots (ticked by default, without user names or passwords);
+  // 3. the name (a new catalog only); 4. the save panel (in the backend); 5. the result – the version and the fingerprint, and the team key shown
   // once (`TeamKeyReveal`). A new version starts on the review of the saved selection; a team key rotation
   // reviews the saved selection first, then saves and reveals the new key.
   import { onDestroy, onMount } from 'svelte';
@@ -35,6 +35,8 @@
     selectionOf,
     stepsOf,
     toggle,
+    tickedSharedAccounts,
+    withSharedAccount,
     withTick,
     NO_TICKS,
     NOTHING,
@@ -116,6 +118,7 @@
   const index = $derived(flow.indexOf(step) + 1);
   const rowsById = $derived(new Map(rows.map((r) => [r.id, r])));
   const tickedSecrets = $derived(preview ? preview.availableSecrets.filter((f) => ticks.secrets.has(fieldKey(f))).length : 0);
+  const tickedAccounts = $derived(tickedSharedAccounts(preview, ticks));
   const tickedSlots = $derived(preview ? preview.availableSlots.filter((s) => ticks.slots.has(s.id)).length : 0);
 
   const title = $derived(
@@ -206,6 +209,13 @@
     loadPreview().catch(console.error);
   }
 
+  /// A shared account replaces an SSTP connection's `user=` (the backend then asks no inline tick for it), so the
+  /// review is loaded again, as for a slot.
+  function tickSharedAccount(item: string, on: boolean) {
+    ticks = withSharedAccount(ticks, item, on);
+    loadPreview().catch(console.error);
+  }
+
   function forgetKey() {
     teamKey = null;
   }
@@ -263,7 +273,7 @@
       <div class="card counts">
         <h2>{tr('What the catalog contains')}</h2>
         <p class="secondary count-line">
-          {connectionsText(p.counts.connections)}, {foldersText(p.counts.folders)} · {credentialSlotsText(tickedSlots)}, {teamSecretsText(tickedSecrets)}
+          {connectionsText(p.counts.connections)}, {foldersText(p.counts.folders)} · {credentialSlotsText(tickedSlots)}, {teamSecretsText(tickedSecrets)}{#if tickedAccounts > 0}, {tr('Shared accounts included: %lld', tickedAccounts)}{/if}
         </p>
       </div>
       {#if droppedSuccessorIn(p).length > 0}
@@ -303,7 +313,7 @@
           </ul>
         </div>
       {/if}
-      {#if p.availableSecrets.length > 0}
+      {#if p.availableSecrets.length + p.availableSharedAccounts.length > 0}
         <div class="card secrets">
           <h2>{tr('Team secrets')}</h2>
           <p class="caption">{tr('None is published unless you tick it. Tick only the secrets everyone in the team may know, such as a shared PSK.')}</p>
@@ -315,7 +325,18 @@
                 <span>{secretText(f.field)} · {itemName(names, f.item)}{#if on}<span class="detail warn-text">{tr('Everyone with the team key can read this secret')}</span>{/if}</span>
               </label>
             {/each}
+            {#each p.availableSharedAccounts as item (item)}
+              <!-- A shared account (spec 2026-12-16): opt-in, its warning always shown. -->
+              <label class="check">
+                <input type="checkbox" data-shared-account={item} checked={ticks.sharedAccounts.has(item)} disabled={busy} onchange={(e) => tickSharedAccount(item, e.currentTarget.checked)} />
+                <span>{tr('Shared account: user name and password')} · {itemName(names, item)}</span>
+              </label>
+            {/each}
           </div>
+          {#if p.availableSharedAccounts.length > 0}
+            <p class="caption warn-text shared-account-warning">{tr('Whoever has the team key also has this password. The VPN server log cannot tell members apart. When a member leaves, rotate the team key first, then change the VPN password and publish it under the new key.')}</p>
+            <p class="caption">{tr('Members need MacVPN 2.1.24 or newer for a catalog with a shared account.')}</p>
+          {/if}
         </div>
       {/if}
       {#if p.availableSlots.length > 0}

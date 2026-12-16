@@ -88,6 +88,10 @@ test('the editors with a user name or password get the selector', () => {
   assert.equal(hasCredentialFields(row({ managed: false, kind: null, storedSecrets: false })), false);
   const rows = [row({ id: 'b', name: 'Beta' }), row({ id: 'w', name: 'Wire', kind: 'wireguard' }), row({ id: 'a', name: 'Alpha' })];
   assert.deepEqual(sourceRows(rows).map((r) => r.id), ['a', 'b']);
+  // A team catalog's shared account never becomes an editable credential; a team row with the own sign-in does.
+  const badge = { catalogId: 'C', name: 'Acme VPN', pendingRemoval: false, profileOutdated: false };
+  const team = [row({ id: 's', name: 'Shared', catalog: { ...badge, sharedAccount: true } }), row({ id: 't', name: 'Team', catalog: badge })];
+  assert.deepEqual(sourceRows(team).map((r) => r.id), ['t']);
 });
 
 test("the selector's value follows the linked credential's name", () => {

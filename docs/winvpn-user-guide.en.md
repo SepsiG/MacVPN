@@ -1082,8 +1082,9 @@ What a member needs from the administrator: the **source** (an `https://` URL or
 ### 16.2 Catalog connections
 
 - Each catalog has its own top-level folder named after the catalog, with a **Team** badge. The publisher's folders and colours are inside it.
-- **Read-only:** the name, the config, the folder and the publisher's colour. The editor says **Managed by the team catalog “Acme VPN”**.
-- **Yours to change:** pin and order, collapse folders, your own colour for a connection, and the risky-settings checkbox. Your user name and password come from the catalog's credential slot (see [16.3](#163-credential-slots)). **Duplicate as personal connection…** makes an independent, editable copy at the top level.
+- **Read-only:** the name, the config, the folder, the publisher's colour, the one-time code and DNS settings, and the team secrets the catalog provides (a PSK or a private key password). The editor says **Managed by the team catalog “Acme VPN”**.
+- **Yours to change:** pin and order, collapse folders, your own colour for a connection, the risky-settings checkbox, and your own sign-in in the editor: **Own username and password** with your user name and password (on L2TP the **Account name** is your user name; on SSTP the **Username** only when the catalog uses a credential slot for it), or **Use credential: <name>** for the catalog's credential slot (see [16.3](#163-credential-slots)) or one of your own credentials, and a private key password or PSK the catalog does not provide. **Save** stores only these, in your vault; a change to anything the catalog owns is refused. **Duplicate as personal connection…** makes an independent, editable copy at the top level.
+- **Shared account:** when the administrator published the connection with the team's user name and password, the connect does not ask for them, and the user name, the password and **User name and password** are read-only with **Provided by the team catalog**. A new version replaces them, a version without them removes them (you are asked at the next connect), and unsubscribing removes them. To use your own account, **Duplicate as personal connection…**.
 - **Paired apps** see catalog connections like any other; you allow them per connection.
 
 ### 16.3 Credential slots
@@ -1121,7 +1122,7 @@ To switch to the backup key, **Import Admin Key…** on the PC that publishes fr
 
 ### 16.8 For administrators: publishing a catalog
 
-**Publishing** → **Publish Catalog…** opens the wizard: **Connections** (tick folders and connections), **Review** (what the catalog contains; under **Team secrets** tick only the secrets everyone in the team may know, and under **Credential slots** the named sign-ins, without user names or passwords), **Name and File** (where to save `<name>.macvpncatalog`; **WinVPN does not upload anything: put the file on your web server or share.**), and **Done**. For a new catalog, the **team key is shown once**: **Copy** it, keep it safe, click **I Saved It** and type the group the window asks for. Then **Copy Subscription String…**.
+**Publishing** → **Publish Catalog…** opens the wizard: **Connections** (tick folders and connections), **Review** (what the catalog contains; under **Team secrets** tick only the secrets everyone in the team may know, **Shared account: user name and password** (off by default) to publish a connection's own saved user name and password for a team that signs in with one account (OpenVPN with `auth-user-pass`, L2TP, Cisco IPsec or SSTP; for SSTP the user name in its settings, and the catalog's config then carries `user=slot-user` instead; not IKEv2) – read the warning next to it, and note that members need WinVPN 2.1.24 or newer for such a catalog – and under **Credential slots** the named sign-ins, without user names or passwords), **Name and File** (where to save `<name>.macvpncatalog`; **WinVPN does not upload anything: put the file on your web server or share.**), and **Done**. For a new catalog, the **team key is shown once**: **Copy** it, keep it safe, click **I Saved It** and type the group the window asks for. Then **Copy Subscription String…**.
 
 Publish to the same place every time, so the members' source stays valid. On a file share, replace the file as a whole (WinVPN writes it that way when you save it there directly). The file is written so that every user of the PC can read it (it is meant to be shared; it is signed and encrypted).
 
@@ -1129,7 +1130,7 @@ Publish to the same place every time, so the members' source stays valid. On a f
 
 - The **team key** is 256 random bits, made at the first publish of a catalog, and **shown once**.
 - **Copy Subscription String…** asks for your **master password** and for the source your team will use (the path as it looks on the members' PCs). It puts the `macvpn-sub:…` string on the clipboard without showing it. The string contains the team key: send it only through a secure channel. Tell members the fingerprint separately.
-- **Rotate Team Key…** (to cut off someone who left the team) makes a new team key and publishes it as the next version. **Rotating the team key is the only way to revoke access to a catalog someone already has.**
+- **Rotate Team Key…** (to cut off someone who left the team) makes a new team key and publishes it as the next version. **Rotating the team key is the only way to revoke access to a catalog someone already has.** **With a shared account, keep this order:** rotate the team key first, while nothing has changed since the last publish (the rotation is refused otherwise) and send the remaining members the new key; only then change the VPN password and its stored copy on your PC and **Publish New Version…**. A new password published before the rotation goes out under the old key, which the person who left still has.
 
 ### 16.10 Changing the admin key, and compromise
 

@@ -18,9 +18,16 @@
 //! a non-empty value is refused with a message ([`EditorDeps::linked_credential_error`]) before anything is
 //! saved, and the secret store refuses it as well (`SecretWriter::set`). The credential itself changes only in
 //! the Credentials section or through the credential prompt's "Save" (`SecretWriter::save_prompted`).
+//!
+//! Team catalog connections (spec 6): the catalog owns the config, the name, the OTP and DNS settings and the team
+//! secrets it provides; the editor saves only the member's own sign-in ([`TeamSignIn`]) and the risky-directive
+//! acknowledgement, and refuses any other change with the read-only text.
 
-use crate::deps::{Clock, ConnectionRepository, NativeProfiles, SecretField, SecretReader, SecretWriter, SystemVpn};
+use crate::deps::{
+    Clock, ConnectionRepository, NativeProfiles, SecretField, SecretReader, SecretWriter, SystemVpn, TeamManaged,
+};
 use crate::manager::ConnectionManager;
+use macvpn_core::catalog::selection::SSTP_SLOT_USER;
 use macvpn_core::certificates::{self, ConfigCertificates, Role};
 use macvpn_core::client_cert;
 use macvpn_core::config_secrets;
@@ -686,8 +693,11 @@ pub struct Draft {
     /// set, the editor hides its own username and password fields and never writes them.
     pub credential: Option<String>,
     /// "Managed by the team catalog “…”" (team catalog spec 6): the config, name and the other settings are
-    /// read-only; only the risky-directive acknowledgement is saved.
+    /// read-only; only the member's own sign-in ([`Self::team_sign_in`]) and the risky-directive acknowledgement
+    /// are saved.
     pub read_only: Option<String>,
+    /// A team catalog's connection: the member's own sign-in fields the editor saves (`None`: not a team one).
+    pub team_sign_in: Option<TeamSignIn>,
     /// IKEv2: the imported client certificate in the vault (its public facts; G4), and how many certificates the
     /// last import left out.
     pub client_cert: Option<client_cert::Summary>,
@@ -700,11 +710,125 @@ pub struct Draft {
     pub key_needs_password: bool,
 }
 
-/// The read-only reason of a team catalog's connection.
-fn read_only_reason(deps: &EditorDeps, target: &Target) -> Option<String> {
+/// The member's own sign-in in a team catalog connection's editor (team catalog spec 6: members fill in their
+/// credential slots). The password and the choice between the own user name and password and a shared credential
+/// are the member's unless the catalog provides a shared account; these flags say which fields are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSignIn {
+    /// The user name field (OpenVPN / IKEv2 user name, L2TP / Cisco account name) is the member's own user name,
+    /// stored in the vault. SSTP: only when the config's `user=` is the slot placeholder
+    /// ([`SSTP_SLOT_USER`]); a user name the catalog published in the config stays the catalog's (and a shared
+    /// account's is shown read-only, see [`Self::shared_account`]).
+    pub user: bool,
+    /// The PSK (IKEv2, L2TP, Cisco IPsec) is the member's own: the catalog provides none.
+    pub psk: bool,
+    /// The private key password (OpenVPN, IKEv2) is the member's own: the catalog provides none.
+    pub key_password: bool,
+    /// The catalog provides the user name and password (a shared account, spec 2026-12-16): the user name field
+    /// shows the team's user name, and it, the password and the credential choice are read-only ("Provided by the
+    /// team catalog"); `user` is then false.
+    pub shared_account: bool,
+}
+
+impl TeamSignIn {
+    fn of(team: &TeamManaged, kind: VPNKind, config: &str) -> TeamSignIn {
+        let own = |field: SecretField| !team.provided_secrets.contains(&field);
+        let shared_account = !own(SecretField::Username) && !own(SecretField::Password);
+        TeamSignIn {
+            user: !shared_account && (kind != VPNKind::Sstp || sstp_user_is_slot(config)),
+            psk: (kind == VPNKind::Strongswan || kind.is_native()) && own(SecretField::Psk),
+            key_password: matches!(kind, VPNKind::Openvpn | VPNKind::Strongswan) && own(SecretField::KeyPassword),
+            shared_account,
+        }
+    }
+}
+
+/// The SSTP config's `user=` is the credential slot's placeholder: the member's user name goes in at connect.
+pub fn sstp_user_is_slot(config: &str) -> bool {
+    SSTPConfig::parse(config).user == SSTP_SLOT_USER
+}
+
+/// The team catalog managing `target`, if any.
+fn team_of(deps: &EditorDeps, target: &Target) -> Option<TeamManaged> {
     let Target::Connection(c) = target else { return None };
-    let team = deps.store.team_managed(&c.id)?;
-    Some(l10n::tr("Managed by the team catalog “%@”", &[Arg::Str(&team.catalog)]))
+    deps.store.team_managed(&c.id)
+}
+
+/// The original value of a field the member may change (its change is checked on its own), else the edited one
+/// (which then has to equal the original).
+fn kept<T: Clone>(own: bool, original: &T, edited: &T) -> T {
+    if own { original.clone() } else { edited.clone() }
+}
+
+/// What a team connection's editor may save ([`Draft::save_team`]): the member's own secrets, `None` per field
+/// when unchanged.
+struct TeamChange {
+    secrets: Secrets,
+}
+
+impl TeamChange {
+    /// The member's own changes between `original` and `fields`; `None` when anything else changed (a
+    /// catalog-owned part).
+    fn of(fields: &EditorFields, original: &EditorFields, sign_in: TeamSignIn, kind: VPNKind) -> Option<TeamChange> {
+        // A typed user name is sent only when it changed (a linked editor's own fields are empty).
+        let user = |new: &str, old: &str| (sign_in.user && new != old).then(|| new.to_string());
+        let own = |editable: bool, input: &SecretInput| if editable { input.clone() } else { None };
+        // A shared account's password is the catalog's.
+        let own_password = !sign_in.shared_account;
+        match (fields, original) {
+            (EditorFields::Text(f), EditorFields::Text(o)) => {
+                let catalog_part = TextFields {
+                    username: kept(sign_in.user, &o.username, &f.username),
+                    password: kept(own_password, &o.password, &f.password),
+                    psk: kept(sign_in.psk, &o.psk, &f.psk),
+                    key_password: kept(sign_in.key_password, &o.key_password, &f.key_password),
+                    acknowledged: kept(kind == VPNKind::Openvpn, &o.acknowledged, &f.acknowledged),
+                    ..f.clone()
+                };
+                (catalog_part == *o).then(|| TeamChange {
+                    secrets: Secrets {
+                        username: user(&f.username, &o.username),
+                        password: own(own_password, &f.password),
+                        psk: own(sign_in.psk, &f.psk),
+                        key_password: own(sign_in.key_password, &f.key_password),
+                        ..Secrets::default()
+                    },
+                })
+            }
+            (EditorFields::Native(f), EditorFields::Native(o)) => {
+                let catalog_part = NativeFields {
+                    account: kept(sign_in.user, &o.account, &f.account),
+                    password: kept(own_password, &o.password, &f.password),
+                    psk: kept(sign_in.psk, &o.psk, &f.psk),
+                    ..f.clone()
+                };
+                (catalog_part == *o).then(|| TeamChange {
+                    secrets: Secrets {
+                        username: user(&f.account, &o.account),
+                        password: own(own_password, &f.password),
+                        psk: own(sign_in.psk, &f.psk),
+                        ..Secrets::default()
+                    },
+                })
+            }
+            (EditorFields::Sstp(f), EditorFields::Sstp(o)) => {
+                let catalog_part = SstpFields {
+                    user: kept(sign_in.user, &o.user, &f.user),
+                    password: kept(own_password, &o.password, &f.password),
+                    ..f.clone()
+                };
+                (catalog_part == *o).then(|| TeamChange {
+                    secrets: Secrets {
+                        username: user(&f.user, &o.user),
+                        password: own(own_password, &f.password),
+                        ..Secrets::default()
+                    },
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// An editor's shared-credential state ([`Draft::link_state`]).
@@ -730,7 +854,9 @@ impl Draft {
     pub fn load(deps: &EditorDeps, target: Target, import_issues: Vec<ValidationIssue>) -> Draft {
         let credential = secret_item(&target).and_then(|id| deps.secrets.credential_for(&id)).map(|c| c.name);
         let linked = credential.is_some();
-        let read_only = read_only_reason(deps, &target);
+        let team = team_of(deps, &target);
+        let read_only = team.as_ref().map(|t| l10n::tr("Managed by the team catalog “%@”", &[Arg::Str(&t.catalog)]));
+        let mut team_sign_in = None;
         let (fields, stored) = match &target {
             Target::Connection(c) => {
                 let stored = StoredSecrets::read(&deps.secrets.secrets(&c.id));
@@ -742,13 +868,17 @@ impl Draft {
                         deps.secrets.get(&c.id, SecretField::Username).unwrap_or_default()
                     }
                 };
-                let text = || deps.store.load_config(&c.id).unwrap_or_default();
+                let config = deps.store.load_config(&c.id).unwrap_or_default();
+                team_sign_in = team.as_ref().map(|t| TeamSignIn::of(t, c.kind, &config));
+                // A team connection's user name field is the member's own user name (spec 6), or the catalog's shared
+                // account (spec 2026-12-16), both in the vault; else the user name the config or profile carries.
+                let own_user = team_sign_in.is_some_and(|t| t.user || t.shared_account);
                 let fields = if c.kind.is_native() {
                     let settings = c.native.clone().unwrap_or_default();
                     EditorFields::Native(NativeFields {
                         name: c.name.clone(),
                         server: settings.server,
-                        account: settings.account,
+                        account: if own_user { username() } else { settings.account },
                         group_name: settings.group_name,
                         send_all_traffic: settings.send_all_traffic,
                         password: None,
@@ -756,12 +886,12 @@ impl Draft {
                         otp: c.otp.into(),
                     })
                 } else if c.kind == VPNKind::Sstp {
-                    let config = SSTPConfig::parse(&text());
+                    let config = SSTPConfig::parse(&config);
                     EditorFields::Sstp(SstpFields {
                         name: c.name.clone(),
                         server: config.server,
                         port: config.port,
-                        user: config.user,
+                        user: if own_user { username() } else { config.user },
                         cert: match config.cert {
                             CertMode::System => Cert::System,
                             CertMode::Ca => Cert::Ca,
@@ -777,7 +907,7 @@ impl Draft {
                 } else {
                     EditorFields::Text(TextFields {
                         name: c.name.clone(),
-                        text: text(),
+                        text: config,
                         username: username(),
                         password: None,
                         psk: None,
@@ -818,6 +948,7 @@ impl Draft {
             removed: false,
             credential,
             read_only,
+            team_sign_in,
             client_cert,
             client_cert_ignored: 0,
             certificates: ConfigCertificates::default(),
@@ -870,8 +1001,19 @@ impl Draft {
                     f.username = state.username.clone();
                     f.password = None;
                 }
-                EditorFields::Native(f) => f.password = None,
-                EditorFields::Sstp(f) => f.password = None,
+                // A team connection's user name field is the member's own user name: it follows the link too.
+                EditorFields::Native(f) => {
+                    if self.team_sign_in.is_some_and(|t| t.user) {
+                        f.account = state.username.clone();
+                    }
+                    f.password = None;
+                }
+                EditorFields::Sstp(f) => {
+                    if self.team_sign_in.is_some_and(|t| t.user) {
+                        f.user = state.username.clone();
+                    }
+                    f.password = None;
+                }
                 EditorFields::System(f) => f.password = None,
             }
         }
@@ -933,43 +1075,62 @@ impl Draft {
         }
     }
 
-    /// A team catalog's connection (spec 6): only the risky-directive acknowledgement of an OpenVPN config is saved
-    /// (the subscriber's own, through [`ConnectionRepository::set_acknowledged_risky`]); any other change is refused
-    /// with the read-only text.
-    fn save_read_only(&mut self, deps: &EditorDeps, reason: String) -> bool {
-        let (Target::Connection(c), EditorFields::Text(f), EditorFields::Text(o)) =
-            (&self.target, &self.fields, &self.original)
-        else {
-            self.issues = vec![reason.clone()];
-            self.error = Some(reason);
-            return false;
+    /// A team catalog's connection (spec 6): the member's own sign-in ([`TeamSignIn`]: the user name, the
+    /// password, a PSK or key password the catalog does not provide) goes to the vault, and an OpenVPN config's
+    /// risky-directive acknowledgement is stored (the subscriber's own, through
+    /// [`ConnectionRepository::set_acknowledged_risky`]). Any change to a catalog-owned part (the config, the name,
+    /// the OTP and DNS settings, a team secret) refuses the whole save with the read-only text.
+    fn save_team(&mut self, deps: &EditorDeps, reason: String) -> bool {
+        let (Target::Connection(c), Some(sign_in)) = (&self.target, self.team_sign_in) else {
+            return self.refuse(reason);
         };
-        let only_acknowledged = TextFields { acknowledged: o.acknowledged.clone(), ..f.clone() } == *o;
-        if !only_acknowledged || c.kind != VPNKind::Openvpn {
-            self.issues = vec![reason];
-            return false;
+        let c = c.clone();
+        let Some(change) = TeamChange::of(&self.fields, &self.original, sign_in, c.kind) else {
+            return self.refuse(reason);
+        };
+        let problem = change.secrets.input_error().or_else(|| deps.linked_credential_error(&c.id, &change.secrets));
+        let sstp_password = match &self.fields {
+            EditorFields::Sstp(f) => f.password.as_deref().filter(|p| !SSTPConfig::is_acceptable_password(p)),
+            _ => None,
+        };
+        if let Some(problem) = problem.or_else(|| sstp_password.map(|_| SSTPConfig::password_rule_message())) {
+            return self.refuse(problem);
         }
-        let risky = self.risky();
-        let acknowledged = if self.acknowledges_risk(&risky) { Self::risky_names(&risky) } else { BTreeSet::new() };
-        let names: Vec<String> = acknowledged.iter().cloned().collect();
-        // The config the user reviewed: the vault refuses the acknowledgement if the catalog changed it since.
-        if let Err(e) = deps.store.set_acknowledged_risky(&c.id, &o.text, &names) {
-            self.issues = vec![e.to_string()];
-            return false;
+        let mut saved = self.fields.clone();
+        if let (EditorFields::Text(f), EditorFields::Text(o)) = (&mut saved, &self.original)
+            && f.acknowledged != o.acknowledged
+        {
+            let risky = self.risky();
+            let acknowledged = if self.acknowledges_risk(&risky) { Self::risky_names(&risky) } else { BTreeSet::new() };
+            let names: Vec<String> = acknowledged.iter().cloned().collect();
+            // The config the user reviewed: the vault refuses the acknowledgement if the catalog changed it since.
+            if let Err(e) = deps.store.set_acknowledged_risky(&c.id, &o.text, &names) {
+                return self.refuse(e.to_string());
+            }
+            f.acknowledged = acknowledged;
         }
+        deps.store_secrets(&change.secrets, &c.id);
         deps.manager.reload();
         self.issues.clear();
-        let mut saved = f.clone();
-        saved.acknowledged = acknowledged;
-        self.adopt_saved(EditorFields::Text(saved));
+        self.error = None;
+        self.stored.after_save(&change.secrets.password, &change.secrets.psk, &change.secrets.key_password);
+        self.adopt_saved(saved);
+        self.saved = true;
         self.saved_at = Some(deps.clock.now().time_interval_since_1970());
         true
+    }
+
+    /// A refused save: the reason in the issue list (text, SSTP) and as the error (native).
+    fn refuse(&mut self, reason: String) -> bool {
+        self.issues = vec![reason.clone()];
+        self.error = Some(reason);
+        false
     }
 
     /// Saves the fields (the Swift drafts' `save()`). True: saved.
     pub fn save(&mut self, deps: &EditorDeps) -> bool {
         if let Some(reason) = self.read_only.clone() {
-            return self.save_read_only(deps, reason);
+            return self.save_team(deps, reason);
         }
         let fields = self.fields.clone();
         match (&self.target, &fields) {
@@ -1268,6 +1429,7 @@ impl Draft {
             removed: self.removed,
             credential: self.credential.clone(),
             read_only: self.read_only.clone(),
+            team_sign_in: self.team_sign_in,
             wireguard: self.wireguard_keys(),
             client_cert: self.client_cert_view(),
             platform: None,
@@ -1447,9 +1609,12 @@ pub struct EditorView {
     /// The shared credential (its name) the username and password come from: the selector shows "Use
     /// credential: <name>" and the own username and password fields are hidden. `None`: its own fields.
     pub credential: Option<String>,
-    /// A team catalog's connection: "Managed by the team catalog “…”". The editor is read-only except for the
-    /// risky settings' checkbox.
+    /// A team catalog's connection: "Managed by the team catalog “…”". The catalog's parts of the editor are
+    /// read-only; the member's own sign-in ([`Self::team_sign_in`]) and the risky settings' checkbox are not.
     pub read_only: Option<String>,
+    /// A team catalog's connection: which of the member's own sign-in fields are editable. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_sign_in: Option<TeamSignIn>,
     /// WireGuard: the key panel (the private key, its public key, the only peer's preshared key). Absent from the
     /// JSON for the other kinds.
     #[serde(skip_serializing_if = "Option::is_none")]

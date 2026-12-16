@@ -1,5 +1,6 @@
 <script lang="ts">
-  // A publisher fingerprint in its 8 groups, with Copy (a fingerprint is public: it is what members compare).
+  // A publisher fingerprint in its 8 groups, labelled (so it is not taken for the key itself), with Copy (a
+  // fingerprint is public: it is what members compare).
   import Icon from '../Icon.svelte';
   import { tr } from '../l10n.svelte';
 
@@ -18,6 +19,7 @@
 </script>
 
 <div class="fingerprint-row">
+  <span class="fingerprint-label">{tr('Fingerprint:')}</span>
   <code class="fingerprint" data-fingerprint>{value}</code>
   <button class="copy-fingerprint" onclick={() => copy().catch(console.error)}><Icon name="copy" />{copied ? tr('Copied') : tr('Copy')}</button>
 </div>
@@ -28,6 +30,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-3);
+  }
+  .fingerprint-label {
+    color: var(--secondary);
   }
   .fingerprint-row :global(.icon) {
     width: 13px;

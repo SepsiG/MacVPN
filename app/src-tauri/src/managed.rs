@@ -437,6 +437,7 @@ mod tests {
             pending_removal: false,
             profile_outdated: false,
             managed,
+            shared_account: false,
         };
         let connection = |name: &str| {
             let c = macvpn_core::models::Connection::new(name, macvpn_core::models::VPNKind::Openvpn);

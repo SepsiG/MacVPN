@@ -15,9 +15,10 @@ export function hasCredentialFields(row: Pick<Row, 'managed' | 'kind' | 'storedS
   return row.managed ? row.kind !== null && KINDS_WITH_CREDENTIALS.includes(row.kind) : row.storedSecrets;
 }
 
-/// The connections "Create from connection…" can start from, by name.
+/// The connections "Create from connection…" can start from, by name: never a team catalog's shared account (its
+/// user name and password are the catalog's, not the member's to share).
 export function sourceRows(rows: readonly Row[]): Row[] {
-  return rows.filter(hasCredentialFields).sort((a, b) => a.name.localeCompare(b.name));
+  return rows.filter((r) => hasCredentialFields(r) && !r.catalog?.sharedAccount).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /// The selector's value: the linked credential's id (matched by its unique name), or [`OWN`]. A linked name that

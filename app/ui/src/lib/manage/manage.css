@@ -353,8 +353,8 @@
   background: transparent;
 }
 
-/* A team catalog's connection (spec 6): the editor's fields sit in a `lock` group that is only a disabled wrapper
-   (no card of its own), under the "Managed by the team catalog" note. */
+/* A team catalog's connection (spec 6): the catalog's fields sit in a `lock` group that is only a disabled wrapper
+   (no card of its own), under the "Managed by the team catalog" note; the member's own sign-in stays outside it. */
 .manage fieldset.lock {
   display: flex;
   flex-direction: column;
@@ -384,6 +384,16 @@
   color: var(--accent-text);
   font-size: var(--text-md);
   font-weight: 500;
+}
+
+.manage .readonly-note .readonly-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.manage .readonly-note .readonly-own {
+  font-weight: 400;
 }
 
 .manage .readonly-note .icon {

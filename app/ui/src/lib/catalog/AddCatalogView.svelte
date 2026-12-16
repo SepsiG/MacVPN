@@ -173,6 +173,9 @@
           {#if preview.teamSecrets > 0}
             <li>{tr('Team secrets included: %lld', preview.teamSecrets)}</li>
           {/if}
+          {#if (preview.sharedAccounts ?? 0) > 0}
+            <li class="shared-accounts">{tr('Shared accounts included: %lld', preview.sharedAccounts ?? 0)}</li>
+          {/if}
         </ul>
         <label class="compared">
           <input type="checkbox" checked={compared} onchange={(e) => oncompared(e.currentTarget.checked)} />

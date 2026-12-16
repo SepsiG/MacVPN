@@ -529,6 +529,32 @@ fn publications_round_trip_with_the_team_key_only_in_its_column() {
 }
 
 #[test]
+fn a_publication_keeps_its_shared_account_ticks() {
+    let tmp = TempDir::new();
+    let mut vault = new_vault(&tmp);
+    let id = catalog_id(9);
+    let mut selection = PublishSelection::default();
+    selection.connections.insert(Uuid::from_u128(2));
+    selection.shared_accounts.insert(Uuid::from_u128(2));
+    let p = PublicationRecord {
+        catalog_id: id,
+        name: "Acme VPN".into(),
+        version: 1,
+        selection,
+        secret_ids: BTreeMap::from([
+            ((Uuid::from_u128(2), SecretField::Username), Uuid::from_u128(4)),
+            ((Uuid::from_u128(2), SecretField::Password), Uuid::from_u128(5)),
+        ]),
+        item_hashes: BTreeMap::new(),
+        last_path: None,
+        last_published: None,
+        announced_successor: None,
+    };
+    vault.save_publication(&p, Some(&team_key(8))).unwrap();
+    assert_eq!(vault.publications().unwrap(), [p]);
+}
+
+#[test]
 fn catalog_rows_make_the_vault_non_empty() {
     let tmp = TempDir::new();
     let mut vault = new_vault(&tmp);

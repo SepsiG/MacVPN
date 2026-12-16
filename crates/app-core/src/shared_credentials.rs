@@ -239,6 +239,9 @@ pub fn error_message(e: &VaultError) -> String {
     match e {
         VaultError::Locked => locked_message(),
         VaultError::ReadOnly => crate::vault_stores::read_only_message(),
+        VaultError::CatalogManaged => {
+            l10n::tr("The team catalog provides this connection’s user name and password.", &[])
+        }
         VaultError::NewerSchema { .. } => {
             l10n::tr("This data was saved by a newer MacVPN. Update the app to make changes.", &[])
         }

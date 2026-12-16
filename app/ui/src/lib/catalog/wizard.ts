@@ -1,6 +1,6 @@
 // The publish wizard's rules (spec 7, plan Task 17), pure so `node --test` checks them: the steps of each flow,
 // the folder tree with checkboxes (a ticked folder brings its whole subtree), the ticks of the review (team
-// secrets opt-in, credential slots ticked by default, every inline key needs its own tick), the selection sent to
+// secrets and shared accounts opt-in, credential slots ticked by default, every inline key needs its own tick), the selection sent to
 // the backend, and the team key's one-time reveal with the "retype one group" check.
 import type { Row, TreeRow } from '../api.ts';
 import { formatGroupInput } from '../vault/recovery.ts';
@@ -127,9 +127,12 @@ export interface Ticks {
   inline: ReadonlySet<string>;
   /// Credential slot ids: ticked by default.
   slots: ReadonlySet<string>;
+  /// Connection ids whose own user name and password go in as a shared account: opt-in. Only a connection
+  /// without a linked shared credential is offered one, so it never has a credential slot too.
+  sharedAccounts: ReadonlySet<string>;
 }
 
-export const NO_TICKS: Ticks = { secrets: new Set(), inline: new Set(), slots: new Set() };
+export const NO_TICKS: Ticks = { secrets: new Set(), inline: new Set(), slots: new Set(), sharedAccounts: new Set() };
 
 export function fieldKey(f: ItemField): string {
   return `${f.item}|${f.field}`;
@@ -156,8 +159,19 @@ export function fromSelection(selection: SelectionInput | undefined): { picked: 
       secrets: new Set(selection.secrets.map((s) => fieldKey({ item: s.item, field: s.field }))),
       inline: new Set(selection.inlineSecrets.map((s) => fieldKey({ item: s.item, field: s.secret }))),
       slots: new Set(selection.slots),
+      sharedAccounts: new Set(selection.sharedAccounts ?? []),
     },
   };
+}
+
+/// Ticks or unticks the shared account of connection `item`.
+export function withSharedAccount(ticks: Ticks, item: string, on: boolean): Ticks {
+  return { ...ticks, sharedAccounts: withTick(ticks.sharedAccounts, item, on) };
+}
+
+/// The ticked shared accounts the review offers.
+export function tickedSharedAccounts(preview: PublishPreview | null, ticks: Ticks): number {
+  return preview ? preview.availableSharedAccounts.filter((id) => ticks.sharedAccounts.has(id)).length : 0;
 }
 
 /// Every credential slot the review shows for the first time is ticked ("without user names or passwords"); one
@@ -180,6 +194,7 @@ export function selectionOf(tree: readonly TreeRow[], picked: Picked, ticks: Tic
   const secretKeys = offeredKeys(preview?.availableSecrets);
   const inlineKeys = offeredKeys(preview?.inlineSecrets);
   const slotIds = preview ? new Set(preview.availableSlots.map((s) => s.id)) : null;
+  const accountIds = preview ? new Set(preview.availableSharedAccounts) : null;
   const keep = (key: string, allowed: Set<string> | null) => allowed === null || allowed.has(key);
   return {
     folders: [...picked.folders].filter((id) => !covered(tree, picked, id)).sort(),
@@ -191,6 +206,7 @@ export function selectionOf(tree: readonly TreeRow[], picked: Picked, ticks: Tic
       .sort()
       .map(split)
       .map((f) => ({ item: f.item, secret: f.field })),
+    sharedAccounts: [...ticks.sharedAccounts].filter((id) => keep(id, accountIds)).sort(),
   };
 }
 

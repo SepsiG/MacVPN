@@ -53,6 +53,8 @@ export interface CatalogBadge {
   profileOutdated: boolean;
   /// The connection comes from the managed folder, not from a team catalog (absent: a team catalog's).
   managed?: boolean;
+  /// The catalog provides the user name and password (a shared account): never a "Create from connection…" source.
+  sharedAccount?: boolean;
 }
 
 /// A file or folder of the managed folder that was left out, and why (translated). Never file contents.
@@ -108,8 +110,10 @@ export interface CatalogPreview {
   slots: string[];
   /// Connections with risky settings (each subscriber acknowledges them).
   risky: number;
-  /// Team secrets the catalog carries.
+  /// Team secrets the catalog carries (PSKs, key passwords).
   teamSecrets: number;
+  /// Connections with a shared account (the team's user name and password); absent from an older backend.
+  sharedAccounts?: number;
 }
 
 export interface ApplyView {

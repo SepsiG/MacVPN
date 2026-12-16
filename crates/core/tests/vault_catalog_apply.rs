@@ -558,3 +558,127 @@ fn a_changed_native_connection_is_marked_until_its_profile_is_reinstalled() {
     assert!(matches!(vault.clear_profile_outdated(folder_local(100), "x"), Err(VaultError::Constraint(_))));
     assert!(matches!(vault.clear_profile_outdated(id(999), "x"), Err(VaultError::Constraint(_))));
 }
+
+// MARK: - shared accounts (spec 2026-12-16)
+
+/// `v1` with a shared account (user name 310, password 311) on connection 3.
+fn with_shared_account(password: &str) -> CatalogPayload {
+    let mut p = v1();
+    p.connections[2].secret_refs.insert(SecretField::Username, id(310));
+    p.connections[2].secret_refs.insert(SecretField::Password, id(311));
+    p.shared_secrets.insert(id(310), Zeroizing::new("team-user".into()));
+    p.shared_secrets.insert(id(311), Zeroizing::new(password.into()));
+    validate_payload(&p).unwrap();
+    p
+}
+
+#[test]
+fn a_shared_account_is_written_replaced_removed_and_read_only() {
+    let tmp = TempDir::new();
+    let mut vault = new_vault(&tmp);
+    subscribe(&mut vault, "Acme VPN");
+    apply(&mut vault, &v1(), 1, &HashSet::new());
+    // The member linked connection 3 to a credential of their own before the catalog shared an account.
+    let mine = vault.create_credential("Mine", "bob", Some("pw-of-bob")).unwrap();
+    vault.link(&key(3), mine).unwrap();
+
+    apply(&mut vault, &with_shared_account("team-password"), 2, &HashSet::new());
+    assert_eq!(secret(&vault, &key(3), SecretField::Username).as_deref(), Some("team-user"));
+    assert_eq!(secret(&vault, &key(3), SecretField::Password).as_deref(), Some("team-password"));
+    assert_eq!(vault.credential_of(&key(3)).unwrap(), None, "the catalog's account replaces the link");
+    assert_eq!(
+        vault.resolved_secret(&key(3), SecretField::Password).unwrap().as_deref().map(|s| s.as_str()),
+        Some("team-password")
+    );
+    let owner = vault.catalog_owner(&key(3)).unwrap().unwrap();
+    assert!(owner.provided_secrets.contains(&SecretField::Username));
+    assert!(owner.provided_secrets.contains(&SecretField::Password));
+    for field in [SecretField::Username, SecretField::Password] {
+        assert!(matches!(vault.set_item_secret(&key(3), field, "x"), Err(VaultError::CatalogManaged)));
+        assert!(matches!(vault.save_prompted_secret(&key(3), field, "x"), Err(VaultError::CatalogManaged)));
+    }
+    assert!(matches!(vault.link(&key(3), mine), Err(VaultError::CatalogManaged)), "no credential over it");
+
+    // A new password replaces the old one.
+    apply(&mut vault, &with_shared_account("new-password"), 3, &HashSet::new());
+    assert_eq!(secret(&vault, &key(3), SecretField::Password).as_deref(), Some("new-password"));
+
+    // A version without it removes both; the fields are the member's again.
+    apply(&mut vault, &v1(), 4, &HashSet::new());
+    assert_eq!(secret(&vault, &key(3), SecretField::Username), None);
+    assert_eq!(secret(&vault, &key(3), SecretField::Password), None);
+    vault.set_item_secret(&key(3), SecretField::Username, "carol").unwrap();
+
+    // Unsubscribing removes everything of it.
+    apply(&mut vault, &with_shared_account("new-password"), 5, &HashSet::new());
+    let plan = plan_unsubscribe(&vault.local_catalog(cat()).unwrap());
+    vault.unsubscribe_catalog(cat(), &plan, &HashSet::new()).unwrap();
+    assert_eq!(count(&vault, "SELECT count(*) FROM secrets"), 0);
+}
+
+#[test]
+fn a_shared_account_replaced_by_a_slot_links_the_slot() {
+    let tmp = TempDir::new();
+    let mut vault = new_vault(&tmp);
+    subscribe(&mut vault, "Acme VPN");
+    apply(&mut vault, &with_shared_account("team-password"), 1, &HashSet::new());
+    let mut v2 = v1();
+    v2.connections[2].slot = Some(id(200));
+    apply(&mut vault, &v2, 2, &HashSet::new());
+    assert_eq!(secret(&vault, &key(3), SecretField::Password), None);
+    assert_eq!(vault.credential_of(&key(3)).unwrap(), vault.credential_of(&key(1)).unwrap(), "the slot's credential");
+}
+
+#[test]
+fn a_shared_account_cannot_become_an_editable_shared_credential() {
+    let tmp = TempDir::new();
+    let mut vault = new_vault(&tmp);
+    subscribe(&mut vault, "Acme VPN");
+    apply(&mut vault, &with_shared_account("team-password"), 1, &HashSet::new());
+    // A personal connection with the same login.
+    let personal = macvpn_core::models::Connection::new("Mine", VPNKind::Openvpn);
+    vault.save_connection(&personal, Some(OPENVPN)).unwrap();
+    let mine = uuid_string(&personal.id);
+    vault.set_item_secret(&mine, SecretField::Username, "team-user").unwrap();
+    vault.set_item_secret(&mine, SecretField::Password, "team-password").unwrap();
+
+    assert!(matches!(vault.create_credential_from(&key(3), "Team", &[]), Err(VaultError::CatalogManaged)));
+    assert!(vault.matching_items(&key(3)).unwrap().is_empty());
+    assert!(vault.matching_items(&mine).unwrap().is_empty(), "the catalog item is not offered as a match");
+    assert!(vault.create_credential_from(&mine, "Mine", &[key(3)]).is_err());
+    let names: Vec<String> = vault.credentials().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["Office AD"], "only the slot's credential");
+    assert_eq!(secret(&vault, &key(3), SecretField::Password).as_deref(), Some("team-password"));
+    assert_eq!(vault.credential_of(&key(3)).unwrap(), None);
+}
+
+#[test]
+fn an_sstp_shared_account_is_provided_and_never_an_editable_shared_credential() {
+    let tmp = TempDir::new();
+    let mut vault = new_vault(&tmp);
+    subscribe(&mut vault, "Acme VPN");
+    let mut p = with_shared_account("team-password");
+    p.connections[2].kind = VPNKind::Sstp;
+    p.connections[2].config = Zeroizing::new(
+        "server=vpn.example.com\nport=443\nuser=slot-user\ncert=system\nroute_all=yes\npeer_dns=yes\n".into(),
+    );
+    validate_payload(&p).unwrap();
+    apply(&mut vault, &p, 1, &HashSet::new());
+    assert_eq!(secret(&vault, &key(3), SecretField::Username).as_deref(), Some("team-user"));
+    assert_eq!(secret(&vault, &key(3), SecretField::Password).as_deref(), Some("team-password"));
+    let owner = vault.catalog_owner(&key(3)).unwrap().unwrap();
+    assert!(owner.provided_secrets.contains(&SecretField::Username));
+    assert!(owner.provided_secrets.contains(&SecretField::Password));
+    assert!(matches!(vault.set_item_secret(&key(3), SecretField::Username, "x"), Err(VaultError::CatalogManaged)));
+
+    // A personal SSTP connection with the same login is not matched with it, and it is no credential source.
+    let personal = macvpn_core::models::Connection::new("Mine", VPNKind::Sstp);
+    vault.save_connection(&personal, Some(&p.connections[2].config.replace("slot-user", "team-user"))).unwrap();
+    let mine = uuid_string(&personal.id);
+    vault.set_item_secret(&mine, SecretField::Username, "team-user").unwrap();
+    vault.set_item_secret(&mine, SecretField::Password, "team-password").unwrap();
+    assert!(matches!(vault.create_credential_from(&key(3), "Team", &[]), Err(VaultError::CatalogManaged)));
+    assert!(vault.matching_items(&key(3)).unwrap().is_empty());
+    assert!(vault.matching_items(&mine).unwrap().is_empty(), "the catalog item is not offered as a match");
+    assert!(vault.create_credential_from(&mine, "Mine", &[key(3)]).is_err());
+}

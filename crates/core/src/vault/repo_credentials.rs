@@ -203,9 +203,21 @@ fn own_secret(conn: &Connection, item: &str, field: SecretField) -> Result<Optio
 /// A username and a password, wiped on drop.
 type Pair = (Zeroizing<String>, Zeroizing<String>);
 
-/// The item's own username and password, when both are stored and the item is not linked.
+/// The item's login is a team catalog's shared account (its username or password is provided).
+fn login_provided(conn: &Connection, item: &str) -> Result<bool, VaultError> {
+    for field in [SecretField::Username, SecretField::Password] {
+        match guard_provided(conn, item, field) {
+            Err(VaultError::CatalogManaged) => return Ok(true),
+            other => other?,
+        }
+    }
+    Ok(false)
+}
+
+/// The item's own username and password, when both are stored, the item is not linked and its login is not a
+/// team catalog's shared account (never offered to "Create from connection…").
 fn own_pair(conn: &Connection, item: &str) -> Result<Option<Pair>, VaultError> {
-    if credential_of(conn, item)?.is_some() {
+    if credential_of(conn, item)?.is_some() || login_provided(conn, item)? {
         return Ok(None);
     }
     let (Some(user), Some(pass)) =
@@ -354,9 +366,14 @@ impl Vault {
     }
 
     /// Links `item` to `credential` (replacing an earlier link) and deletes the item's own username and password
-    /// in the same transaction.
+    /// in the same transaction. An item whose user name and password a team catalog provides (a shared account)
+    /// is [`VaultError::CatalogManaged`].
     pub fn link(&mut self, item: &str, credential: Uuid) -> Result<(), VaultError> {
-        self.transaction(|tx| tx.link(item, credential))
+        self.transaction(|tx| {
+            guard_provided(tx, item, SecretField::Username)?;
+            guard_provided(tx, item, SecretField::Password)?;
+            tx.link(item, credential)
+        })
     }
 
     /// Removes the item's link; it then has no username or password until new ones are stored. Unlinking an
@@ -497,9 +514,12 @@ impl Vault {
     /// "Create from connection…", in one transaction: a new credential `name` from `item`'s own username and
     /// password (the password may be missing), linked to `item` and to each of `link`, which must all be
     /// [`Self::matching_items`] of `item` (anything else refuses the whole operation). The values never leave
-    /// the vault.
+    /// the vault. A team catalog's shared account is [`VaultError::CatalogManaged`]: it never becomes an editable
+    /// credential.
     pub fn create_credential_from(&mut self, item: &str, name: &str, link: &[String]) -> Result<Uuid, VaultError> {
         self.transaction(|tx| {
+            guard_provided(tx, item, SecretField::Username)?;
+            guard_provided(tx, item, SecretField::Password)?;
             if credential_of(tx, item)?.is_some() {
                 return Err(invalid("the item already uses a credential"));
             }

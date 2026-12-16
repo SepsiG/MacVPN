@@ -2,15 +2,15 @@
 //! distinct but non-leaky errors, rollback protection, the size cap and the successor key.
 
 use macvpn_core::catalog::format::{
-    AAD_DOMAIN, CatalogError, CatalogErrorKind, CatalogHeaderInput, FORMAT, MAGIC, MAX_CATALOG_BYTES, MAX_HEADER_BYTES,
-    OpenRequest, SIGNATURE_DOMAIN, Trust, open_catalog, peek_header, seal_catalog,
+    AAD_DOMAIN, CatalogError, CatalogErrorKind, CatalogHeaderInput, FORMAT, FORMAT_SHARED_ACCOUNT, MAGIC,
+    MAX_CATALOG_BYTES, MAX_HEADER_BYTES, OpenRequest, SIGNATURE_DOMAIN, Trust, open_catalog, peek_header, seal_catalog,
 };
 use macvpn_core::catalog::keys::{AdminKey, Fingerprint, PublisherKey, TeamKey};
 use macvpn_core::catalog::payload::{
-    CatalogConnection, CatalogFolder, CatalogPayload, InvalidCatalog, PAYLOAD_VERSION,
+    CatalogConnection, CatalogFolder, CatalogPayload, InvalidCatalog, PAYLOAD_VERSION, encode_payload,
 };
 use macvpn_core::date::Date;
-use macvpn_core::models::{OTPSetting, VPNKind};
+use macvpn_core::models::{OTPSetting, SecretField, VPNKind};
 use macvpn_core::vault::FixedEntropy;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -318,8 +318,13 @@ fn a_header_length_out_of_range_is_truncated() {
 fn header_rules() {
     let f = fixture();
     let bytes = seal(&f, 1);
+    let format3 = resign(&bytes, &f.admin, |h| h["format"] = 3.into());
+    assert_eq!(open(&format3, &f).err(), Some(CatalogError::NewerFormat(3)));
+    assert_eq!(peek_header(&format3).err(), Some(CatalogError::NewerFormat(3)));
+    // Format 2 (a shared account) is read: the header passes, the changed AAD then fails the decryption.
     let format2 = resign(&bytes, &f.admin, |h| h["format"] = 2.into());
-    assert_eq!(open(&format2, &f).err(), Some(CatalogError::NewerFormat(2)));
+    assert!(peek_header(&format2).is_ok());
+    assert_eq!(open(&format2, &f).err(), Some(CatalogError::WrongTeamKey));
     let argon = resign(&bytes, &f.admin, |h| h["kdf"] = "argon2id".into());
     assert_eq!(open(&argon, &f).err(), Some(CatalogError::BadHeader));
     let enc = resign(&bytes, &f.admin, |h| h["enc"] = "aes256gcm".into());
@@ -549,4 +554,47 @@ fn fingerprint_type_is_reexported_for_trust() {
     let typed = f.admin.public().fingerprint().to_text().to_lowercase();
     let trust = Trust { pinned: Fingerprint::parse(&typed).unwrap(), publisher_key: None, successor: None };
     assert!(open_catalog(&seal(&f, 1), &request(&trust, &f.team)).is_ok());
+}
+
+// MARK: - format 2: shared accounts (spec 2026-12-16)
+
+/// The fixture's payload with a shared account on its OpenVPN connection.
+fn payload_with_shared_account() -> CatalogPayload {
+    let mut p = payload();
+    p.connections[0].secret_refs.insert(SecretField::Username, Uuid::from_u128(0x51));
+    p.connections[0].secret_refs.insert(SecretField::Password, Uuid::from_u128(0x52));
+    p.shared_secrets.insert(Uuid::from_u128(0x51), Zeroizing::new("team-user".into()));
+    p.shared_secrets.insert(Uuid::from_u128(0x52), Zeroizing::new("team-password".into()));
+    p
+}
+
+fn header_of(bytes: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(&bytes[12..12 + header_len(bytes)]).unwrap()
+}
+
+#[test]
+fn a_catalog_without_a_shared_account_stays_format_1() {
+    let f = fixture();
+    let bytes = seal(&f, 1);
+    assert_eq!(header_of(&bytes)["format"], FORMAT);
+    // Byte-identical to a format-1 file of the same input: the same entropy gives the same file.
+    assert_eq!(bytes, seal(&fixture(), 1));
+}
+
+#[test]
+fn a_shared_account_writes_format_2_and_opens() {
+    let f = fixture();
+    let p = payload_with_shared_account();
+    let bytes = seal_catalog(input(1, None), &p, &f.team, &f.admin, &f.entropy).unwrap();
+    assert_eq!(header_of(&bytes)["format"], FORMAT_SHARED_ACCOUNT);
+    let opened = open(&bytes, &f).unwrap();
+    assert_eq!(opened.header.format, FORMAT_SHARED_ACCOUNT);
+    assert_eq!(opened.payload, p);
+}
+
+#[test]
+fn a_shared_account_inside_a_format_1_file_is_refused() {
+    let f = fixture();
+    let plaintext = encode_payload(&payload_with_shared_account()).unwrap();
+    assert_eq!(open(&with_plaintext(&f, &plaintext), &f).err(), Some(CatalogError::Invalid(InvalidCatalog::Malformed)));
 }

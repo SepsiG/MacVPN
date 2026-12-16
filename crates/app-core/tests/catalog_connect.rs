@@ -10,7 +10,7 @@ use common::{MobileconfigProfiles, clock_at, up_line};
 use macvpn_app_core::connections::ConnectionsModel;
 use macvpn_app_core::credential_prompt::CredentialBroker;
 use macvpn_app_core::deps::{ConnectionRepository, SecretReader, SystemVpn};
-use macvpn_app_core::editor::{EditorDeps, EditorFields};
+use macvpn_app_core::editor::{EditorDeps, EditorFields, TeamSignIn};
 use macvpn_app_core::manager::ConnectionItem;
 use macvpn_app_core::vault_stores::VaultConnections;
 use macvpn_core::catalog::payload::{CatalogConnection, CatalogPayload};
@@ -561,6 +561,230 @@ fn a_duplicate_is_an_editable_personal_connection_on_the_same_slot() {
     assert_eq!(t.f.secrets.credential_for(&copy).map(|r| r.team), Some(None), "a personal copy is not a team item");
 }
 
+// MARK: - the member's own sign-in in a team editor
+
+/// A team OpenVPN connection without a slot whose key password the catalog provides.
+fn with_team_key_password(mut c: CatalogConnection) -> CatalogPayload {
+    c.secret_refs.insert(SecretField::KeyPassword, uid(301));
+    let mut p = catalog(vec![c]);
+    p.shared_secrets.insert(uid(301), Zeroizing::new("team-key".into()));
+    p
+}
+
+#[test]
+fn a_team_editor_saves_the_members_own_user_name_and_password() {
+    let t = Connect::new();
+    t.subscribe(&catalog(vec![connection(1, "One")]));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(view.read_only.as_deref(), Some("Managed by the team catalog “Acme VPN”"));
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: true, psk: false, key_password: true, shared_account: false })
+    );
+    let EditorFields::Text(mut fields) = view.fields else { panic!("a text editor") };
+    fields.username = "bob".into();
+    fields.password = Some("pw-of-bob".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Text(fields)).unwrap();
+    assert!(saved.issues.is_empty(), "{:?}", saved.issues);
+    assert!(!saved.dirty);
+    assert!(saved.has_stored_secret.password);
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Username).as_deref(), Some("bob"));
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("pw-of-bob"));
+    assert_eq!(t.f.vault.with_read(|v| v.config(&local(1))).unwrap().as_str(), OPENVPN, "the config stays");
+
+    // The connect signs in with them: no prompt.
+    t.connect(1);
+    assert!(t.prompts().is_empty());
+    assert_eq!(t.last_up(1).stdin.as_deref(), Some("username=bob\npassword=pw-of-bob\n"));
+}
+
+#[test]
+fn a_team_editor_refuses_catalog_owned_changes_even_with_an_own_sign_in() {
+    let t = Connect::new();
+    t.subscribe(&catalog(vec![connection(1, "One")]));
+    for change in [
+        |f: &mut macvpn_app_core::editor::TextFields| f.name = "Renamed".into(),
+        |f: &mut macvpn_app_core::editor::TextFields| f.text.push_str("verb 3\n"),
+        |f: &mut macvpn_app_core::editor::TextFields| f.otp.enabled = !f.otp.enabled,
+    ] {
+        let view = t.window.open_editor(&key(1)).unwrap();
+        let EditorFields::Text(mut fields) = view.fields else { panic!("a text editor") };
+        fields.username = "bob".into();
+        fields.password = Some("pw".into());
+        change(&mut fields);
+        let saved = t.window.save_editor(&key(1), EditorFields::Text(fields)).unwrap();
+        assert_eq!(saved.issues, ["Managed by the team catalog “Acme VPN”"]);
+        assert_eq!(t.f.secrets.get(&local(1), SecretField::Username), None, "nothing is saved");
+        assert_eq!(t.item(1).name, "One");
+        assert_eq!(t.f.vault.with_read(|v| v.config(&local(1))).unwrap().as_str(), OPENVPN);
+        t.window.discard_unsaved();
+    }
+}
+
+#[test]
+fn a_team_secret_stays_the_catalogs_and_an_own_key_password_is_saved() {
+    let t = Connect::new();
+    t.subscribe(&with_team_key_password(connection(1, "One")));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: true, psk: false, key_password: false, shared_account: false })
+    );
+    let EditorFields::Text(mut fields) = view.fields else { panic!("a text editor") };
+    fields.key_password = Some("mine".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Text(fields)).unwrap();
+    assert_eq!(saved.issues, ["Managed by the team catalog “Acme VPN”"]);
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::KeyPassword).as_deref(), Some("team-key"));
+    t.window.discard_unsaved();
+
+    // Without a team key password, the member's own one is theirs to save.
+    let t = Connect::new();
+    t.subscribe(&catalog(vec![connection(1, "One")]));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    let EditorFields::Text(mut fields) = view.fields else { panic!("a text editor") };
+    fields.key_password = Some("mine".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Text(fields)).unwrap();
+    assert!(saved.issues.is_empty(), "{:?}", saved.issues);
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::KeyPassword).as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_team_connection_switches_between_its_slot_an_own_credential_and_its_own_sign_in() {
+    let t = Connect::new();
+    t.subscribe(&payload(&[(1, "One")]));
+    assert_eq!(t.window.open_editor(&key(1)).unwrap().credential.as_deref(), Some("Office AD"));
+
+    // An own credential: kept across a new catalog version.
+    let mine = t.f.vault.with(|v| v.create_credential("Mine", "bob", Some("pw"))).unwrap();
+    t.f.vault.with(|v| v.link(&key(1), mine)).unwrap();
+    let mut v2 = payload(&[(1, "One")]);
+    v2.connections[0].config.push_str("verb 3\n");
+    t.publish(2, &v2);
+    t.window.discard_unsaved();
+    assert_eq!(t.window.open_editor(&key(1)).unwrap().credential.as_deref(), Some("Mine"));
+
+    // Its own user name and password: the editor saves them, and the next version does not link the slot again.
+    t.f.vault.with(|v| v.unlink(&key(1))).unwrap();
+    t.window.discard_unsaved();
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(view.credential, None);
+    let EditorFields::Text(mut fields) = view.fields else { panic!("a text editor") };
+    fields.username = "carol".into();
+    fields.password = Some("pw-of-carol".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Text(fields)).unwrap();
+    assert!(saved.issues.is_empty(), "{:?}", saved.issues);
+    let mut v3 = v2.clone();
+    v3.connections[0].config.push_str("verb 4\n");
+    t.publish(3, &v3);
+    assert_eq!(t.f.secrets.credential_for(&local(1)), None, "an own login is not linked to the slot");
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Username).as_deref(), Some("carol"));
+
+    // A linked editor still refuses a typed user name (it belongs to the credential).
+    let other = t.f.vault.with(|v| v.create_credential("Other", "dave", Some("pw"))).unwrap();
+    t.f.vault.with(|v| v.link(&key(1), other)).unwrap();
+    t.window.discard_unsaved();
+    let view = t.window.open_editor(&key(1)).unwrap();
+    let EditorFields::Text(mut fields) = view.fields else { panic!("a text editor") };
+    fields.username = "eve".into();
+    let saved = t.window.save_editor(&key(1), EditorFields::Text(fields)).unwrap();
+    assert_eq!(saved.issues.len(), 1);
+    assert!(saved.issues[0].contains("shared credential Other"), "{:?}", saved.issues);
+}
+
+#[test]
+fn a_team_native_editor_saves_the_own_account_and_password_but_not_the_team_psk() {
+    let t = Connect::new();
+    t.subscribe(&catalog(vec![l2tp(1, "Office L2TP", "vpn.example.com")]));
+    t.f.vault.with(|v| v.unlink(&key(1))).unwrap();
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: true, psk: false, key_password: false, shared_account: false })
+    );
+    let EditorFields::Native(fields) = view.fields else { panic!("a native editor") };
+
+    let mut psk = fields.clone();
+    psk.psk = Some("mine".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Native(psk)).unwrap();
+    assert_eq!(saved.error.as_deref(), Some("Managed by the team catalog “Acme VPN”"));
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Psk).as_deref(), Some("team-psk"));
+    t.window.discard_unsaved();
+    t.window.open_editor(&key(1)).unwrap();
+
+    let mut server = fields.clone();
+    server.server = "other.example.com".into();
+    server.account = "bob".into();
+    let saved = t.window.save_editor(&key(1), EditorFields::Native(server)).unwrap();
+    assert_eq!(saved.error.as_deref(), Some("Managed by the team catalog “Acme VPN”"));
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Username), None);
+    t.window.discard_unsaved();
+    t.window.open_editor(&key(1)).unwrap();
+
+    let mut own = fields;
+    own.account = "bob".into();
+    own.password = Some("pw-of-bob".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Native(own)).unwrap();
+    assert_eq!(saved.error, None);
+    assert!(saved.saved);
+    let EditorFields::Native(shown) = saved.fields else { panic!("a native editor") };
+    assert_eq!(shown.account, "bob", "the account field shows the own user name");
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Username).as_deref(), Some("bob"));
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("pw-of-bob"));
+    assert!(t.profiles.installs.lock().unwrap().is_empty(), "no profile is built from a team editor");
+    assert_eq!(t.item(1).native.unwrap().server, "vpn.example.com");
+}
+
+#[test]
+fn a_team_sstp_editor_saves_the_own_user_for_the_slot_placeholder() {
+    let t = Connect::new();
+    let mut c = sstp(1, "Office SSTP");
+    c.config = Zeroizing::new(SSTP.replace("user=placeholder", "user=slot-user"));
+    t.subscribe(&catalog(vec![c]));
+    t.f.vault.with(|v| v.unlink(&key(1))).unwrap();
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: true, psk: false, key_password: false, shared_account: false })
+    );
+    let EditorFields::Sstp(mut fields) = view.fields else { panic!("an SSTP editor") };
+    assert_eq!(fields.user, "", "the placeholder is not shown as a user name");
+    fields.user = "bob".into();
+    fields.password = Some("Secret123".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Sstp(fields)).unwrap();
+    assert!(saved.issues.is_empty(), "{:?}", saved.issues);
+    assert!(t.f.vault.with_read(|v| v.config(&local(1))).unwrap().contains("user=slot-user\n"), "the config stays");
+
+    t.connect(1);
+    assert!(t.prompts().is_empty());
+    assert!(String::from_utf8(t.last_up(1).config.unwrap()).unwrap().contains("user=bob\n"));
+}
+
+#[test]
+fn a_team_sstp_editor_keeps_a_published_user_name() {
+    let t = Connect::new();
+    let mut c = sstp(1, "Office SSTP");
+    c.slot = None;
+    t.subscribe(&catalog(vec![c]));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: false, psk: false, key_password: false, shared_account: false })
+    );
+    let EditorFields::Sstp(fields) = view.fields else { panic!("an SSTP editor") };
+    assert_eq!(fields.user, "placeholder");
+    let mut user = fields.clone();
+    user.user = "bob".into();
+    let saved = t.window.save_editor(&key(1), EditorFields::Sstp(user)).unwrap();
+    assert_eq!(saved.issues, ["Managed by the team catalog “Acme VPN”"]);
+    t.window.discard_unsaved();
+    t.window.open_editor(&key(1)).unwrap();
+    let mut password = fields;
+    password.password = Some("Secret123".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Sstp(password)).unwrap();
+    assert!(saved.issues.is_empty(), "{:?}", saved.issues);
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("Secret123"));
+}
+
 // MARK: - native profiles
 
 #[test]
@@ -745,4 +969,180 @@ fn i_installed_it_after_a_newer_apply_keeps_the_mark() {
         "The team catalog changed this connection; review it again"
     );
     assert!(t.f.service.badges()[&key(1)].profile_outdated);
+}
+
+// MARK: - shared accounts (spec 2026-12-16)
+
+/// `c` with the team's shared account (user name 310, password 311) and without a slot.
+fn with_shared_account(mut c: CatalogConnection, password: &str) -> CatalogPayload {
+    c.slot = None;
+    c.secret_refs.insert(SecretField::Username, uid(310));
+    c.secret_refs.insert(SecretField::Password, uid(311));
+    let mut p = catalog(vec![c]);
+    p.shared_secrets.insert(uid(310), Zeroizing::new("team-user".into()));
+    p.shared_secrets.insert(uid(311), Zeroizing::new(password.into()));
+    p
+}
+
+#[test]
+fn the_add_preview_counts_shared_accounts_apart_from_team_secrets() {
+    let t = Connect::new();
+    t.f.fetcher.serve(t.p.seal(1, &with_shared_account(l2tp(1, "Office L2TP", "vpn.example.com"), "team-pw")));
+    let input = macvpn_app_core::catalog::SubscribeInput {
+        source: macvpn_core::catalog::source::CatalogSource::File(share_file("acme.macvpncatalog")),
+        team_key: macvpn_core::catalog::keys::TeamKey::from_bytes(t.p.team.as_bytes()).unwrap(),
+        fingerprint: t.p.admin.public().fingerprint(),
+        bearer: None,
+        catalog_id: None,
+        min_version: None,
+    };
+    let (preview, _) = t.f.service.preview(input).unwrap();
+    assert_eq!((preview.team_secrets, preview.shared_accounts), (1, 1), "the PSK, and one shared account");
+}
+
+#[test]
+fn a_shared_account_connects_without_a_prompt_and_is_never_asked_again() {
+    let t = Connect::new();
+    t.subscribe(&with_shared_account(connection(1, "One"), "team-pw"));
+    t.connect(1);
+    assert!(t.prompts().is_empty());
+    assert_eq!(t.last_up(1).stdin.as_deref(), Some("username=team-user\npassword=team-pw\n"));
+
+    // A sign-in failure does not re-prompt: the prompt would offer to save over the catalog's values.
+    let line = up_line(VPNKind::Openvpn, &local(1));
+    t.f.helper.respond_once(&line, Err("Authentication failed (AUTH_FAILED)"));
+    t.connect(1);
+    assert!(t.prompts().is_empty());
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("team-pw"));
+
+    // A new version with a new password is used at the next connect.
+    t.publish(2, &with_shared_account(connection(1, "One"), "new-pw"));
+    t.connect(1);
+    assert_eq!(t.last_up(1).stdin.as_deref(), Some("username=team-user\npassword=new-pw\n"));
+}
+
+#[test]
+fn a_native_shared_account_signs_in_with_the_teams_account() {
+    let t = Connect::new();
+    t.subscribe(&with_shared_account(l2tp(1, "Office L2TP", "vpn.example.com"), "team-pw"));
+    t.f.native.set_list(Ok(vec![SystemVpn::new(SVC, "Office L2TP", "L2TP", "Disconnected")]));
+    t.f.native.set_address(SVC, Some("vpn.example.com"));
+    t.f.manager.reload();
+    t.f.manager.connect(&t.item(1), false);
+    assert!(t.prompts().is_empty());
+    let options = t.f.native.starts().pop().expect("a native start").options.expect("start options");
+    assert_eq!(options[ENT_PPP][PPP_AUTH_NAME], "team-user");
+    assert_eq!(options[ENT_PPP][PPP_AUTH_PASSWORD], "team-pw");
+}
+
+#[test]
+fn a_shared_account_is_read_only_in_the_team_editor() {
+    let t = Connect::new();
+    t.subscribe(&with_shared_account(connection(1, "One"), "team-pw"));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: false, psk: false, key_password: true, shared_account: true })
+    );
+    assert_eq!(view.credential, None);
+    assert!(view.has_stored_secret.password);
+    assert!(t.f.service.badges()[&key(1)].shared_account, "the Credentials window does not offer it");
+    t.window.set_shared_credentials(macvpn_app_core::shared_credentials::SharedCredentials::new(t.f.vault.clone()));
+    assert_eq!(
+        t.window.credential_from_connection(&key(1), "Team", &[]).unwrap_err(),
+        "The team catalog provides this connection’s user name and password."
+    );
+    let EditorFields::Text(fields) = view.fields else { panic!("a text editor") };
+    assert_eq!(fields.username, "team-user", "the catalog's user name is shown");
+    for change in [
+        |f: &mut macvpn_app_core::editor::TextFields| f.username = "bob".into(),
+        |f: &mut macvpn_app_core::editor::TextFields| f.password = Some("mine".into()),
+    ] {
+        let mut edited = fields.clone();
+        change(&mut edited);
+        let saved = t.window.save_editor(&key(1), EditorFields::Text(edited)).unwrap();
+        assert_eq!(saved.issues, ["Managed by the team catalog “Acme VPN”"]);
+        assert_eq!(t.f.secrets.get(&local(1), SecretField::Username).as_deref(), Some("team-user"));
+        assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("team-pw"));
+        t.window.discard_unsaved();
+        t.window.open_editor(&key(1)).unwrap();
+    }
+    // The own key password is still the member's.
+    let mut own = fields;
+    own.key_password = Some("mine".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Text(own)).unwrap();
+    assert!(saved.issues.is_empty(), "{:?}", saved.issues);
+
+    // Native: the account field shows the team's user name, read-only.
+    let t = Connect::new();
+    t.subscribe(&with_shared_account(l2tp(1, "Office L2TP", "vpn.example.com"), "team-pw"));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(view.team_sign_in.map(|s| (s.user, s.shared_account)), Some((false, true)));
+    let EditorFields::Native(mut fields) = view.fields else { panic!("a native editor") };
+    assert_eq!(fields.account, "team-user");
+    fields.password = Some("mine".into());
+    let saved = t.window.save_editor(&key(1), EditorFields::Native(fields)).unwrap();
+    assert_eq!(saved.error.as_deref(), Some("Managed by the team catalog “Acme VPN”"));
+    assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("team-pw"));
+}
+
+/// An SSTP connection with the team's shared account: the config carries the slot placeholder.
+fn sstp_shared_account(password: &str) -> CatalogPayload {
+    let mut c = sstp(1, "Office SSTP");
+    c.config = Zeroizing::new(SSTP.replace("user=placeholder", "user=slot-user"));
+    with_shared_account(c, password)
+}
+
+#[test]
+fn an_sstp_shared_account_connects_as_the_teams_user_without_a_prompt() {
+    let t = Connect::new();
+    t.subscribe(&sstp_shared_account("Team-pw123"));
+    t.connect(1);
+    assert!(t.prompts().is_empty());
+    let up = t.last_up(1);
+    let config = String::from_utf8(up.config.unwrap()).unwrap();
+    assert!(config.contains("user=team-user\n"), "{config}");
+    assert!(!config.contains("slot-user"));
+    assert!(up.stdin.as_deref().is_some_and(|s| s.contains("Team-pw123")), "the team's password");
+    let stored = t.f.vault.with_read(|v| v.config(&local(1))).unwrap();
+    assert!(stored.contains("user=slot-user\n"), "the stored config is unchanged");
+
+    // A sign-in failure does not re-prompt.
+    let line = up_line(VPNKind::Sstp, &local(1));
+    t.f.helper.respond_once(&line, Err("Authentication failed"));
+    t.connect(1);
+    assert!(t.prompts().is_empty());
+}
+
+#[test]
+fn an_sstp_shared_account_is_read_only_in_the_team_editor() {
+    let t = Connect::new();
+    t.subscribe(&sstp_shared_account("Team-pw123"));
+    let view = t.window.open_editor(&key(1)).unwrap();
+    assert_eq!(
+        view.team_sign_in,
+        Some(TeamSignIn { user: false, psk: false, key_password: false, shared_account: true })
+    );
+    assert!(view.has_stored_secret.password);
+    assert!(t.f.service.badges()[&key(1)].shared_account);
+    t.window.set_shared_credentials(macvpn_app_core::shared_credentials::SharedCredentials::new(t.f.vault.clone()));
+    assert_eq!(
+        t.window.credential_from_connection(&key(1), "Team", &[]).unwrap_err(),
+        "The team catalog provides this connection’s user name and password."
+    );
+    let EditorFields::Sstp(fields) = view.fields else { panic!("an SSTP editor") };
+    assert_eq!(fields.user, "team-user", "the catalog's user name is shown, not the placeholder");
+    for change in [
+        |f: &mut macvpn_app_core::editor::SstpFields| f.user = "bob".into(),
+        |f: &mut macvpn_app_core::editor::SstpFields| f.password = Some("Mine12345".into()),
+    ] {
+        let mut edited = fields.clone();
+        change(&mut edited);
+        let saved = t.window.save_editor(&key(1), EditorFields::Sstp(edited)).unwrap();
+        assert_eq!(saved.issues, ["Managed by the team catalog “Acme VPN”"]);
+        assert_eq!(t.f.secrets.get(&local(1), SecretField::Username).as_deref(), Some("team-user"));
+        assert_eq!(t.f.secrets.get(&local(1), SecretField::Password).as_deref(), Some("Team-pw123"));
+        t.window.discard_unsaved();
+        t.window.open_editor(&key(1)).unwrap();
+    }
 }

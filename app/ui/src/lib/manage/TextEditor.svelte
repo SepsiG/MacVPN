@@ -13,6 +13,7 @@
   import type { TextFields } from '../api';
   import Certificates from './Certificates.svelte';
   import Icon from '../Icon.svelte';
+  import ReadOnlyNote from './ReadOnlyNote.svelte';
   import { i18n, tr } from '../l10n.svelte';
   import ClientCert from './ClientCert.svelte';
   import { showsKeyPassword as keyPasswordShown, showsPanel } from './clientcert';
@@ -48,8 +49,14 @@
   let showSecrets = $state(false);
   /// The masked text while the secrets are hidden; null: the real text is shown (and editable).
   const masked = $derived(showSecrets ? null : (view?.maskedText ?? null));
-  /// A team catalog's connection: everything is read-only but the risky settings' checkbox (saved with "Save").
+  /// A team catalog's connection: the catalog's parts are read-only; the member's own sign-in (`teamSignIn`) and
+  /// the risky settings' checkbox are saved with "Save".
   const readOnly = $derived(view?.readOnly ?? null);
+  const team = $derived(view?.teamSignIn);
+  /// The team catalog provides the user name and password (a shared account): shown, never editable.
+  const sharedAccount = $derived(team?.sharedAccount ?? false);
+  /// The authentication fields are shown: the user name and password, the key password or the PSK.
+  const showsAuth = $derived(showsUser || showsPsk || showsKeyPassword);
   const platform = $derived(view?.platform);
 
   /// A refused save of a read-only editor (the catalog changed the config since it was loaded): the draft loads
@@ -73,7 +80,7 @@
 
 <div class="editor">
   {#if readOnly}
-    <p class="readonly-note" role="note"><Icon name="lock" /><span>{readOnly}</span></p>
+    <ReadOnlyNote reason={readOnly} ownSignIn={showsAuth && !sharedAccount} />
     {#if refused}<p class="warn" role="alert">{refused}</p>{/if}
   {/if}
   <PlatformNotes {platform} part="reasons" />
@@ -155,36 +162,51 @@
   {#if view && view.risky.length > 0}
     <RiskyPanel findings={view.risky} acknowledged={view.acknowledgesRisk} onchange={acknowledge} />
   {/if}
-  {#if showsUser || showsPsk}
-    <fieldset class="lock" disabled={readOnly !== null}>
-      <fieldset>
-        <legend>{tr('Authentication (stored in the vault)')}</legend>
-        {#if showsUser}
-          <CredentialSelector item={session.id} credential={view?.credential ?? null} onchanged={() => session.open()} />
-          {#if !view?.credential}
-            <input type="text" placeholder={tr('Username')} aria-label={tr('Username')} autocomplete="off" bind:value={fields.username} />
-            <SecretField label={tr('Password')} placeholder={tr('Password')} stored={view?.hasStoredSecret.password ?? false} bind:value={fields.password} />
+  {#if showsAuth}
+    <!-- The member's own sign-in: editable on a team connection too; a secret the catalog provides is not. -->
+    <fieldset>
+      <legend>{tr('Authentication (stored in the vault)')}</legend>
+      {#if showsUser}
+        <CredentialSelector item={session.id} credential={view?.credential ?? null} disabled={sharedAccount} onchanged={() => session.open()} />
+        {#if !view?.credential}
+          <input
+            type="text"
+            placeholder={tr('Username')}
+            aria-label={tr('Username')}
+            autocomplete="off"
+            disabled={readOnly !== null && !team?.user}
+            bind:value={fields.username}
+          />
+          <SecretField label={tr('Password')} placeholder={tr('Password')} stored={view?.hasStoredSecret.password ?? false} disabled={sharedAccount} bind:value={fields.password} />
+          {#if sharedAccount}
+            <p class="note shared-account">{tr('Provided by the team catalog')}</p>
           {/if}
         {/if}
-        {#if showsKeyPassword}
-          <SecretField
-            label={tr('Private key password')}
-            placeholder={tr('Private key password')}
-            removeLabel={tr('Remove saved key password')}
-            stored={view?.hasStoredSecret.keyPassword ?? false}
-            bind:value={fields.keyPassword}
-          />
-        {/if}
-        {#if showsPsk}
-          <SecretField
-            label={tr('Shared secret (PSK)')}
-            placeholder={tr('Shared secret (PSK)')}
-            removeLabel={tr('Remove saved PSK')}
-            stored={view?.hasStoredSecret.psk ?? false}
-            bind:value={fields.psk}
-          />
-        {/if}
-      </fieldset>
+      {/if}
+      {#if showsKeyPassword}
+        <SecretField
+          label={tr('Private key password')}
+          placeholder={tr('Private key password')}
+          removeLabel={tr('Remove saved key password')}
+          stored={view?.hasStoredSecret.keyPassword ?? false}
+          disabled={readOnly !== null && !team?.keyPassword}
+          bind:value={fields.keyPassword}
+        />
+      {/if}
+      {#if showsPsk}
+        <SecretField
+          label={tr('Shared secret (PSK)')}
+          placeholder={tr('Shared secret (PSK)')}
+          removeLabel={tr('Remove saved PSK')}
+          stored={view?.hasStoredSecret.psk ?? false}
+          disabled={readOnly !== null && !team?.psk}
+          bind:value={fields.psk}
+        />
+      {/if}
+    </fieldset>
+  {/if}
+  {#if showsUser || showsPsk}
+    <fieldset class="lock" disabled={readOnly !== null}>
       <fieldset>
         <legend>{tr('One-time code (MFA)')}</legend>
         {#if kind === 'openvpn' && view?.staticChallenge}
@@ -211,8 +233,9 @@
   <div class="footer">
     <Status dirty={view?.dirty ?? false} savedAt={view?.savedAt ?? null} />
     <span class="spacer"></span>
-    <!-- Read-only: "Save" stores only the risky settings' acknowledgement (there is nothing else to save). -->
-    <button class="primary" disabled={readOnly !== null && (view?.risky.length ?? 0) === 0} onclick={() => save().catch(console.error)}
+    <!-- A team connection: "Save" stores the own sign-in and the risky settings' acknowledgement (if there is neither,
+         nothing). -->
+    <button class="primary" disabled={readOnly !== null && !showsAuth && (view?.risky.length ?? 0) === 0} onclick={() => save().catch(console.error)}
       >{tr('Save')}</button
     >
   </div>

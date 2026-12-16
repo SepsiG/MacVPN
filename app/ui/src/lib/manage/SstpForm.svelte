@@ -5,7 +5,6 @@
   // connect the settings are shown above the form. The custom CA's certificates are listed with their details.
   import type { SstpFields } from '../api';
   import Certificates from './Certificates.svelte';
-  import Icon from '../Icon.svelte';
   import { i18n, tr } from '../l10n.svelte';
   import CredentialSelector from './CredentialSelector.svelte';
   import type { EditorSession } from './session.svelte';
@@ -13,6 +12,7 @@
   import DnsFields from './DnsFields.svelte';
   import { visible as dnsVisible } from './dnsFields';
   import PlatformNotes from './PlatformNotes.svelte';
+  import ReadOnlyNote from './ReadOnlyNote.svelte';
   import TrustCa from './TrustCa.svelte';
   import SecretField from './SecretField.svelte';
   import Status from './Status.svelte';
@@ -21,8 +21,16 @@
 
   const fields = $derived(session.fields as SstpFields);
   const view = $derived(session.view);
-  /// A team catalog's connection: read-only (the user name comes from the credential slot at connect).
+  /// A team catalog's connection: the catalog's settings are read-only; the member's own sign-in (`teamSignIn`: the
+  /// password, and the user name when the config's `user=` is the credential slot's placeholder) is saved, unless
+  /// the catalog provides a shared account.
   const readOnly = $derived(view?.readOnly ?? null);
+  const locked = $derived(readOnly !== null);
+  /// The user name field is the member's own (a team connection on a credential slot): a linked credential gives
+  /// both the user name and the password.
+  const ownUser = $derived(locked && (view?.teamSignIn?.user ?? false));
+  /// The team catalog provides the user name and password (a shared account): shown, never editable.
+  const sharedAccount = $derived(view?.teamSignIn?.sharedAccount ?? false);
   const platform = $derived(view?.platform);
 
   // As the Swift number field: an input that is not a whole number keeps the previous port.
@@ -34,31 +42,36 @@
 
 <div class="form">
   {#if readOnly}
-    <p class="readonly-note" role="note"><Icon name="lock" /><span>{readOnly}</span></p>
+    <ReadOnlyNote reason={readOnly} ownSignIn={!sharedAccount} />
   {/if}
   <PlatformNotes {platform} part="reasons" />
-  <fieldset class="lock" disabled={readOnly !== null}>
-    <section>
-      <label class="field"><span>{tr('Name')}</span><input type="text" bind:value={fields.name} /></label>
+  <section>
+    <label class="field"><span>{tr('Name')}</span><input type="text" disabled={locked} bind:value={fields.name} /></label>
+    <label class="field">
+      <span>{tr('Server')}</span><input type="text" placeholder="vpn.example.com" autocomplete="off" disabled={locked} bind:value={fields.server} />
+    </label>
+    <label class="field">
+      <span>{tr('Port')}</span><input type="text" inputmode="numeric" disabled={locked} value={String(fields.port)} onchange={setPort} />
+    </label>
+    <label class="field">
+      <span>{tr('Username')}</span><input type="text" autocomplete="off" disabled={locked && (!ownUser || view?.credential != null)} bind:value={fields.user} />
+    </label>
+    <CredentialSelector item={session.id} credential={view?.credential ?? null} passwordOnly={!ownUser && !sharedAccount} disabled={sharedAccount} onchanged={() => session.open()} />
+    {#if !view?.credential}
       <label class="field">
-        <span>{tr('Server')}</span><input type="text" placeholder="vpn.example.com" autocomplete="off" bind:value={fields.server} />
+        <span>{tr('Password')}</span>
+        <SecretField label={tr('Password')} stored={view?.hasStoredSecret.password ?? false} disabled={sharedAccount} bind:value={fields.password} />
       </label>
-      <label class="field">
-        <span>{tr('Port')}</span><input type="text" inputmode="numeric" value={String(fields.port)} onchange={setPort} />
-      </label>
-      <label class="field"><span>{tr('Username')}</span><input type="text" autocomplete="off" bind:value={fields.user} /></label>
-      <CredentialSelector item={session.id} credential={view?.credential ?? null} passwordOnly onchanged={() => session.open()} />
-      {#if !view?.credential}
-        <label class="field">
-          <span>{tr('Password')}</span>
-          <SecretField label={tr('Password')} stored={view?.hasStoredSecret.password ?? false} bind:value={fields.password} />
-        </label>
+      {#if sharedAccount}
+        <p class="note shared-account">{tr('Provided by the team catalog')}</p>
       {/if}
-      {#if view?.passwordRule}
-        <p class="error">{view.passwordRule}</p>
-      {/if}
-      <p class="note">{tr('The password is stored in the vault. Use user@domain instead of DOMAIN\\user.')}</p>
-    </section>
+    {/if}
+    {#if view?.passwordRule}
+      <p class="error">{view.passwordRule}</p>
+    {/if}
+    <p class="note">{tr('The password is stored in the vault. Use user@domain instead of DOMAIN\\user.')}</p>
+  </section>
+  <fieldset class="lock" disabled={locked}>
     <section>
       <label class="field">
         <span>{tr('Server certificate')}</span>
@@ -130,7 +143,7 @@
     <div class="footer">
       <Status dirty={view?.dirty ?? false} savedAt={view?.savedAt ?? null} />
       <span class="spacer"></span>
-      <button class="primary" disabled={readOnly !== null} onclick={() => session.save().catch(console.error)}>{tr('Save')}</button>
+      <button class="primary" onclick={() => session.save().catch(console.error)}>{tr('Save')}</button>
     </div>
   </section>
 </div>

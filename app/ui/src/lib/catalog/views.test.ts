@@ -265,31 +265,76 @@ const textView = {
   },
 };
 
-test('a read-only editor: the note, every field disabled, only the risky checkbox active', async () => {
-  const out = await html('../manage/TextEditor.svelte', { session: session(textView), kind: 'openvpn' });
+/// The first tag of `out` matching `pattern` (a `<input …>`, `<select …>`), or '' when there is none.
+function tag(out: string, pattern: RegExp): string {
+  return out.match(pattern)?.[0] ?? '';
+}
+
+test('a team editor: the catalog parts disabled, the own sign-in and the risky checkbox active', async () => {
+  const team = { ...textView, keyPasswordUsed: true, teamSignIn: { user: true, psk: false, keyPassword: false } };
+  const out = await html('../manage/TextEditor.svelte', { session: session(team), kind: 'openvpn' });
   assert.match(out, /class="readonly-note"[^>]*>.*Managed by the team catalog “Acme VPN”/s);
-  // The name and the config are disabled, the authentication sits in a disabled group.
+  assert.match(out, /Your own sign-in can be changed here; the rest comes from the team catalog\./);
+  // The name and the config are disabled, the OTP and DNS settings sit in a disabled group.
   assert.match(out, /<input class="wide"[^>]*disabled/);
   assert.match(out, /<textarea[^>]*class="config[^"]*"[^>]*disabled/);
   assert.equal((out.match(/<fieldset class="lock" disabled/g) ?? []).length, 1);
+  const lock = out.indexOf('<fieldset class="lock" disabled');
+  assert.ok(out.indexOf('One-time code (MFA)') > lock, 'the OTP setting is the catalog\'s');
+  // The member's own sign-in lies outside the disabled group: the credential choice, user name and password.
+  const auth = out.indexOf('Authentication (stored in the vault)');
+  assert.ok(auth > 0 && auth < lock, 'the authentication is not in the disabled group');
+  assert.doesNotMatch(tag(out, /<select class="credential-choice[^>]*>/), /disabled/);
+  assert.doesNotMatch(tag(out, /<input[^>]*aria-label="Username"[^>]*>/), /disabled/);
+  assert.doesNotMatch(tag(out, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+  // The key password the catalog provides stays disabled.
+  assert.match(tag(out, /<input[^>]*aria-label="Private key password"[^>]*>/), /disabled/);
+  const own = await html('../manage/TextEditor.svelte', {
+    session: session({ ...team, teamSignIn: { user: true, psk: false, keyPassword: true } }),
+    kind: 'openvpn',
+  });
+  assert.doesNotMatch(tag(own, /<input[^>]*aria-label="Private key password"[^>]*>/), /disabled/);
   // The risky panel lies outside the disabled group: its checkbox stays active.
   const panel = out.indexOf('class="risky');
-  assert.ok(panel > 0 && panel < out.indexOf('<fieldset class="lock" disabled'), 'the risky checkbox stays active');
+  assert.ok(panel > 0 && panel < lock, 'the risky checkbox stays active');
   assert.match(out.slice(panel), /I acknowledge these settings/);
   assert.doesNotMatch(out.slice(panel).match(/<input type="checkbox"[^>]*>/)?.[0] ?? 'disabled', /disabled/);
-  assert.doesNotMatch(out.match(/<button[^>]*class="primary"[^>]*>/)?.[0] ?? '', /disabled/, 'Save stores the acknowledgement');
+  assert.doesNotMatch(tag(out, /<button[^>]*class="primary"[^>]*>/), /disabled/, 'Save stores the own sign-in');
+  const noRisky = await html('../manage/TextEditor.svelte', { session: session({ ...team, risky: [] }), kind: 'openvpn' });
+  assert.doesNotMatch(tag(noRisky, /<button[^>]*class="primary"[^>]*>/), /disabled/, 'Save stores the own sign-in');
 
-  const own = await html('../manage/TextEditor.svelte', { session: session({ ...textView, readOnly: null }), kind: 'openvpn' });
-  assert.doesNotMatch(own, /readonly-note|<fieldset class="lock" disabled|<input class="wide"[^>]*disabled/);
+  const personal = await html('../manage/TextEditor.svelte', { session: session({ ...textView, readOnly: null }), kind: 'openvpn' });
+  assert.doesNotMatch(personal, /readonly-note|<fieldset class="lock" disabled|<input class="wide"[^>]*disabled|Your own sign-in/);
 
   const native = {
-    ...textView, kind: 'l2tp', risky: [],
+    ...textView, kind: 'l2tp', risky: [], teamSignIn: { user: true, psk: false, keyPassword: false },
     fields: { type: 'native', name: 'L', server: 's', account: '', groupName: '', sendAllTraffic: true, password: null, psk: null, otp: { enabled: false, separator: 'none' } },
   };
   const form = await html('../manage/NativeForm.svelte', { session: session(native), kind: 'l2tp' });
   assert.match(form, /Managed by the team catalog “Acme VPN”/);
   assert.match(form, /<fieldset class="lock" disabled/);
-  assert.match(form.match(/<button[^>]*class="primary"[^>]*>/)?.[0] ?? '', /disabled/, 'nothing to save');
+  assert.match(tag(form, /<span>Server<\/span><input[^>]*>/), /disabled/, 'the server is the catalog\'s');
+  assert.doesNotMatch(tag(form, /<select class="credential-choice[^>]*>/), /disabled/);
+  assert.doesNotMatch(tag(form, /<span>Account name<\/span><input[^>]*>/), /disabled/);
+  assert.doesNotMatch(tag(form, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+  assert.match(tag(form, /<input[^>]*aria-label="Shared secret \(PSK\)"[^>]*>/), /disabled/, 'the team PSK');
+  assert.doesNotMatch(tag(form, /<button[^>]*class="primary"[^>]*>/), /disabled/, 'Save stores the own sign-in');
+  assert.ok(form.indexOf('Account name') < form.indexOf('<fieldset class="lock" disabled'), 'the account is not locked');
+
+  const sstpFields = {
+    type: 'sstp', name: 'S', server: 's', port: 443, user: 'shared', cert: 'system', routeAll: true, peerDns: true, caPem: '',
+    password: null, otp: { enabled: false, separator: 'none' },
+  };
+  const sstp = { ...textView, kind: 'sstp', risky: [], teamSignIn: { user: false, psk: false, keyPassword: false }, fields: sstpFields };
+  const published = await html('../manage/SstpForm.svelte', { session: session(sstp) });
+  assert.match(tag(published, /<span>Username<\/span><input[^>]*>/), /disabled/, 'a published user name stays the catalog\'s');
+  assert.doesNotMatch(tag(published, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+  assert.doesNotMatch(tag(published, /<select class="credential-choice[^>]*>/), /disabled/);
+  assert.match(published, /Password from/, 'only the password is shared');
+  const slot = await html('../manage/SstpForm.svelte', { session: session({ ...sstp, teamSignIn: { user: true, psk: false, keyPassword: false } }) });
+  assert.doesNotMatch(tag(slot, /<span>Username<\/span><input[^>]*>/), /disabled/);
+  assert.match(slot, /User name and password/, 'the slot user name comes with the credential');
+  assert.doesNotMatch(tag(slot, /<button[^>]*class="primary"[^>]*>/), /disabled/);
 });
 
 test('a file source of another kind of computer: its status, the message and "Choose File…"', async () => {
@@ -318,4 +363,81 @@ test('a file source of another kind of computer: its status, the message and "Ch
   assert.match(checkButton(out), /disabled/);
   assert.doesNotMatch(out, /The address is not valid/);
   assert.doesNotMatch(checkButton(await dialog({ form: { ...form, fileName: 'team.macvpncatalog' } })), /disabled/);
+});
+
+test('a fingerprint row says that it is a fingerprint, in English and Hungarian', async () => {
+  const { setLanguage } = await import('../l10n.svelte.ts');
+  const label = (out: string) => out.match(/<span class="fingerprint-label[^"]*"[^>]*>([^<]*)<\/span>/)?.[1];
+  try {
+    assert.equal(label(await html('./Fingerprint.svelte', { value: FINGERPRINT })), 'Fingerprint:');
+    setLanguage('hu');
+    const out = await html('./Fingerprint.svelte', { value: FINGERPRINT });
+    assert.equal(label(out), 'Ujjlenyomat:');
+    assert.match(out, new RegExp(`data-fingerprint[^>]*>${FINGERPRINT}<`));
+  } finally {
+    setLanguage('en');
+  }
+});
+
+test('a shared account: the preview counts it; the editors show it read-only, in English and Hungarian', async () => {
+  const { setLanguage } = await import('../l10n.svelte.ts');
+  const preview = {
+    pendingId: 'P', catalogId: 'C', name: 'Acme VPN', version: 3, fingerprint: FINGERPRINT, connections: 2, folders: 0,
+    slots: [], risky: 0, teamSecrets: 1, sharedAccounts: 2,
+  };
+  const form = withoutSecrets({ ...emptyForm(), url: 'https://vpn.example.com/c', fingerprint: FINGERPRINT });
+  const counted = await dialog({ step: 'preview', form, preview });
+  assert.match(counted, /Team secrets included: 1/);
+  assert.match(counted, /Shared accounts included: 2/);
+  assert.doesNotMatch(await dialog({ step: 'preview', form, preview: { ...preview, sharedAccounts: 0 } }), /Shared accounts included/);
+
+  const shared = {
+    ...textView, risky: [], hasStoredSecret: { password: true, psk: false, keyPassword: false },
+    teamSignIn: { user: false, psk: false, keyPassword: false, sharedAccount: true },
+    fields: { ...textView.fields, username: 'team-user' },
+  };
+  const out = await html('../manage/TextEditor.svelte', { session: session(shared), kind: 'openvpn' });
+  assert.match(out, /Provided by the team catalog/);
+  assert.doesNotMatch(out, /Your own sign-in can be changed here/);
+  assert.match(tag(out, /<select class="credential-choice[^>]*>/), /disabled/);
+  assert.match(tag(out, /<input[^>]*aria-label="Username"[^>]*>/), /disabled/);
+  assert.match(tag(out, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+  assert.ok(!out.includes('team-pw'), 'no password in the page');
+  // Without a shared account the own sign-in stays editable (the 2.1.24 fix).
+  const own = await html('../manage/TextEditor.svelte', { session: session({ ...shared, teamSignIn: { user: true, psk: false, keyPassword: false } }), kind: 'openvpn' });
+  assert.doesNotMatch(own, /Provided by the team catalog/);
+  assert.doesNotMatch(tag(own, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+
+  const native = {
+    ...shared, kind: 'l2tp',
+    fields: { type: 'native', name: 'L', server: 's', account: 'team-user', groupName: '', sendAllTraffic: true, password: null, psk: null, otp: { enabled: false, separator: 'none' } },
+  };
+  const form2 = await html('../manage/NativeForm.svelte', { session: session(native), kind: 'l2tp' });
+  assert.match(form2, /Provided by the team catalog/);
+  assert.match(tag(form2, /<select class="credential-choice[^>]*>/), /disabled/);
+  assert.match(tag(form2, /<span>Account name<\/span><input[^>]*>/), /disabled/);
+  assert.match(tag(form2, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+
+  const sstp = {
+    ...shared, kind: 'sstp',
+    fields: {
+      type: 'sstp', name: 'S', server: 's', port: 443, user: 'team-user', cert: 'system', routeAll: true, peerDns: true, caPem: '',
+      password: null, otp: { enabled: false, separator: 'none' },
+    },
+  };
+  const form3 = await html('../manage/SstpForm.svelte', { session: session(sstp) });
+  assert.match(form3, /Provided by the team catalog/);
+  assert.doesNotMatch(form3, /Your own sign-in can be changed here/);
+  assert.match(tag(form3, /<select class="credential-choice[^>]*>/), /disabled/);
+  assert.match(tag(form3, /<span>Username<\/span><input[^>]*>/), /disabled/);
+  assert.match(tag(form3, /<input[^>]*aria-label="Password"[^>]*>/), /disabled/);
+  try {
+    setLanguage('hu');
+    assert.match(await dialog({ step: 'preview', form, preview }), /Közös fiókok: 2/);
+    assert.match(await html('../manage/TextEditor.svelte', { session: session(shared), kind: 'openvpn' }), /A csapatkatalógus adja/);
+    assert.match(await html('../manage/NativeForm.svelte', { session: session(native), kind: 'l2tp' }), /A csapatkatalógus adja/);
+    assert.match(await html('../manage/SstpForm.svelte', { session: session(sstp) }), /A csapatkatalógus adja/);
+  } finally {
+    setLanguage('en');
+  }
 });

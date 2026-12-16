@@ -106,6 +106,8 @@ pub enum PublishError {
     Refused(Vec<(Uuid, InvalidCatalog)>),
     /// Inline key material that was not ticked.
     Unacknowledged(Vec<(Uuid, InlineSecret)>),
+    /// Ticked shared accounts of connections without their own stored user name and password.
+    NoSharedAccount(Vec<Uuid>),
     Invalid(InvalidCatalog),
     Catalog(CatalogError),
     /// The file could not be written (the localized message).
@@ -147,6 +149,10 @@ impl fmt::Display for PublishError {
             PublishError::Unacknowledged(_) => {
                 l10n::tr("Confirm every key that is published inside a configuration.", &[])
             }
+            PublishError::NoSharedAccount(_) => l10n::tr(
+                "A shared account needs the connection’s own saved user name and password (not a shared credential).",
+                &[],
+            ),
             PublishError::Invalid(e) | PublishError::Catalog(CatalogError::Invalid(e)) => e.to_string(),
             PublishError::Catalog(CatalogError::TooLarge) => l10n::tr("The team catalog file is too large.", &[]),
             PublishError::Catalog(_) => l10n::tr("The team catalog could not be written.", &[]),
@@ -183,6 +189,7 @@ impl From<BuildError> for PublishError {
             BuildError::NotSelectable(id) => PublishError::NotSelectable(id),
             BuildError::Refused(list) => PublishError::Refused(list),
             BuildError::Unacknowledged(list) => PublishError::Unacknowledged(list),
+            BuildError::NoSharedAccount(list) => PublishError::NoSharedAccount(list),
             BuildError::Invalid(e) => PublishError::Invalid(e),
             BuildError::Vault(e) => e.into(),
             BuildError::Io(message) => PublishError::Io(message),
@@ -246,6 +253,8 @@ pub struct SelectionView {
     pub secrets: Vec<SelectedField>,
     pub slots: Vec<String>,
     pub inline_secrets: Vec<SelectedInline>,
+    /// The connections published with a shared account (their user name and password).
+    pub shared_accounts: Vec<String>,
 }
 
 /// A ticked team secret: the connection and `psk` / `keypass`.
@@ -281,6 +290,7 @@ impl From<&PublishSelection> for SelectionView {
                 .iter()
                 .map(|(id, x)| SelectedInline { item: uuid_string(id), secret: x.as_str() })
                 .collect(),
+            shared_accounts: ids(&s.shared_accounts),
         }
     }
 }

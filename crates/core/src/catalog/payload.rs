@@ -15,21 +15,28 @@
 //!                      "native": null | { "server", "account", "groupName", "sendAllTraffic" },
 //!                      "otp": { "enabled", "separator" }, "slot": uuid|null,
 //!                      ["dns": { "mode", "servers", "domains", "override" }  only when not the default],
-//!                      "secretRefs": { "psk"|"keypass": uuid } } ],
+//!                      "secretRefs": { "psk"|"keypass"|"username"|"password": uuid } } ],
 //!   "credentialSlots": [ { "id", "name" } ],
 //!   "sharedSecrets": { uuid: base64 } }
 //! ```
+//!
+//! A **shared account** (spec 2026-12-16) is the pair `"username"` and `"password"` in `secretRefs`: both or
+//! neither, never with a `slot`, and only on a kind whose sign-in is a user name and password
+//! ([`shared_account_kind`]; an SSTP config then carries the [`SSTP_SLOT_USER`] placeholder in `user=`).
+//! The container format says whether a catalog carries one (`format` 2).
 //!
 //! **Validation** ([`validate_payload`]): a catalog is untrusted input, like a backup. Every rule the editors and
 //! the repositories apply is applied here, the configs go through the same validators as an import, and the whole
 //! payload is refused on the first problem. Errors carry ids, never values. Risky OpenVPN directives are not an
 //! error: they are returned in [`CatalogFindings`] and each subscriber acknowledges them, never the catalog.
 
+use super::selection::SSTP_SLOT_USER;
+use crate::credentials::{self, CredentialField};
 use crate::dns_settings::{DnsMode, DnsSetting};
 use crate::exporter;
 use crate::mfa;
 use crate::models::{NativeSettings, OTPSeparator, OTPSetting, SecretField, VPNKind, parse_uuid, uuid_string};
-use crate::validators::{self, OpenVPNValidator, RiskyFinding, SSTPConfig};
+use crate::validators::{self, OpenVPNValidator, RiskyFinding, SSTPConfig, SSTPValidator};
 use crate::vault::wiped_json::{WipedValue, parse_strict, to_wiped_vec};
 use crate::vault::{FolderColor, FolderNode, FolderTree, validate_credential_name, validate_folder_name};
 use base64::Engine as _;
@@ -99,7 +106,8 @@ pub struct CatalogConnection {
     /// Written only when not the default, so a catalog without them is byte-identical to before.
     pub dns: DnsSetting,
     pub slot: Option<Uuid>,
-    /// Only [`SecretField::Psk`] and [`SecretField::KeyPassword`], each naming a shared secret.
+    /// [`SecretField::Psk`], [`SecretField::KeyPassword`] and a shared account ([`SecretField::Username`] with
+    /// [`SecretField::Password`]), each naming a shared secret.
     pub secret_refs: BTreeMap<SecretField, Uuid>,
 }
 
@@ -171,8 +179,11 @@ pub enum InvalidCatalog {
     UnknownSlot,
     /// A secret reference naming a shared secret the catalog does not have.
     UnknownSecret,
-    /// A secret reference for a field other than the PSK and the key password.
+    /// A secret reference for a field that cannot be shared (an imported client certificate).
     SecretField,
+    /// A shared account that is half a pair (a user name without a password, or the reverse), comes with a
+    /// credential slot, or is on a kind whose sign-in is not a stored user name and password.
+    SharedAccount { connection: Uuid },
     /// A shared secret with a control character or over [`MAX_SHARED_SECRET_BYTES`].
     Secret,
     /// A slot name `validate_credential_name` refuses, or not in its stored form.
@@ -207,6 +218,7 @@ impl fmt::Display for InvalidCatalog {
             InvalidCatalog::UnknownSlot => "an unknown credential slot",
             InvalidCatalog::UnknownSecret => "an unknown shared secret",
             InvalidCatalog::SecretField => "a shared secret for a field that cannot be shared",
+            InvalidCatalog::SharedAccount { .. } => "an invalid shared account",
             InvalidCatalog::Secret => "an invalid shared secret",
             InvalidCatalog::SlotName => "an invalid credential slot name",
             InvalidCatalog::ConfigTooLarge => "a configuration that is too large",
@@ -362,19 +374,74 @@ pub fn validate_payload(p: &CatalogPayload) -> Result<CatalogFindings, InvalidCa
             return Err(I::UnknownSlot);
         }
         for (field, secret) in &c.secret_refs {
-            if !matches!(field, SecretField::Psk | SecretField::KeyPassword) {
+            if !SHAREABLE_FIELDS.contains(field) {
                 return Err(I::SecretField);
             }
             if !p.shared_secrets.contains_key(secret) {
                 return Err(I::UnknownSecret);
             }
         }
+        check_shared_account(c, &p.shared_secrets)?;
         let risky = validate_connection(c)?;
         if !risky.is_empty() {
             findings.risky.insert(c.id, risky);
         }
     }
     Ok(findings)
+}
+
+/// The fields a `secretRefs` entry may name.
+const SHAREABLE_FIELDS: [SecretField; 4] =
+    [SecretField::Psk, SecretField::KeyPassword, SecretField::Username, SecretField::Password];
+
+/// Whether `c` carries a shared account (its user name and password as team secrets).
+pub fn shared_account(c: &CatalogConnection) -> bool {
+    c.secret_refs.contains_key(&SecretField::Username)
+}
+
+/// The connections of `p` that carry a shared account.
+pub fn shared_account_count(p: &CatalogPayload) -> usize {
+    p.connections.iter().filter(|c| shared_account(c)).count()
+}
+
+/// The kinds a shared account is offered for: the sign-in is a user name and password (OpenVPN with a bare
+/// `auth-user-pass`, L2TP, Cisco IPsec, SSTP). For SSTP the user name is the config's `user=`: a published SSTP
+/// shared account carries [`SSTP_SLOT_USER`] there and the catalog's user name goes in at connect. IKEv2 (its EAP
+/// identity is in the config) and WireGuard are not covered.
+pub fn shared_account_kind(kind: VPNKind, config: &str) -> bool {
+    if kind == VPNKind::Sstp {
+        return true;
+    }
+    let required = credentials::required_fields(kind, Some(config));
+    matches!(kind, VPNKind::Openvpn | VPNKind::L2tp | VPNKind::Cisco)
+        && required.contains(CredentialField::Username)
+        && required.contains(CredentialField::Password)
+}
+
+/// A shared account is the whole pair, never with a slot, and only on a [`shared_account_kind`]; an SSTP config
+/// with one carries the [`SSTP_SLOT_USER`] placeholder, never a real user name (the member would sign in as that
+/// user instead), and its user name follows the SSTP user name rule (connect puts it into `user=`; one it refuses
+/// would fail every connect, with nothing the member could change). Other kinds' user names have only the rule
+/// every shared secret has (no control characters).
+fn check_shared_account(
+    c: &CatalogConnection,
+    secrets: &BTreeMap<Uuid, Zeroizing<String>>,
+) -> Result<(), InvalidCatalog> {
+    let user = c.secret_refs.contains_key(&SecretField::Username);
+    let password = c.secret_refs.contains_key(&SecretField::Password);
+    if !user && !password {
+        return Ok(());
+    }
+    let bad_sstp_user = c.kind == VPNKind::Sstp
+        && (SSTPConfig::parse(&c.config).user != SSTP_SLOT_USER
+            || c.secret_refs
+                .get(&SecretField::Username)
+                .and_then(|id| secrets.get(id))
+                .is_some_and(|name| !SSTPValidator::is_valid_user(name)));
+    if user != password || c.slot.is_some() || bad_sstp_user || !shared_account_kind(c.kind, &c.config) {
+        return Err(InvalidCatalog::SharedAccount { connection: c.id });
+    }
+    Ok(())
 }
 
 fn check_connection_name(c: &CatalogConnection) -> Result<(), InvalidCatalog> {

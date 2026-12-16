@@ -1722,6 +1722,33 @@ folder.
 - **The importer** comments out `management*` lines (`importer::is_management_directive`) on every import, managed
   or not: the apps run OpenVPN with their own management interface.
 
+### Team catalog shared accounts (2.1.24)
+
+Spec `superpowers/specs/2026-12-16-catalog-shared-account-design.md` (amends section 6 of the team catalog spec);
+user guide 16.2 and 16.8. A publisher may ship a connection's own stored user name and password as team secrets.
+
+- **Container format** (`core::catalog::format`): `FORMAT` (1) for every catalog without a shared account, written
+  byte-identical to before; `FORMAT_SHARED_ACCOUNT` (2) only when a connection carries one
+  (`container_format`). Readers accept 1 and 2; an app that reads only 1 stops with `CatalogError::NewerFormat`
+  before decrypting anything. A shared account inside a format 1 file is `InvalidCatalog::Malformed`.
+- **Payload** (`core::catalog::payload`): `secretRefs` may name `username` and `password`, both or neither, never
+  with a `slot`, and only on a `shared_account_kind` (OpenVPN with a bare `auth-user-pass`, L2TP, Cisco IPsec,
+  SSTP); anything else is `InvalidCatalog::SharedAccount`. An SSTP shared account's config must carry the slot
+  placeholder `user=slot-user` (`SSTP_SLOT_USER`), never a real user name, and its `username` secret must pass
+  the SSTP user name rule (`SSTPValidator::is_valid_user`), as connect would refuse it. IKEv2 (its EAP identity is in the config)
+  is not covered.
+- **Publish** (`core::catalog::publish`): `PublishSelection::shared_accounts`; a connection is offered only with its
+  own non-empty `SecretField::Username` and `Password` and no credential link, so it never has a slot too. SSTP: the
+  user name is the config's `user=` (published as the `username` team secret, the config's `user=` replaced by the
+  placeholder), and a ticked shared account supersedes `InlineSecret::SstpUser` (not asked, not applied). A tick
+  that cannot be honoured is `BuildError::NoSharedAccount`. The publication record stores `sharedAccounts` only when
+  non-empty.
+- **Member** (`vault::catalog_apply`): the values are provided secrets like a team PSK; providing them removes the
+  item's credential link, and `Vault::link`, the editors and the prompt's save refuse them
+  (`VaultError::CatalogManaged`). `TeamSignIn::shared_account` locks the editors' sign-in fields; the manager drops
+  provided fields from what a connect may ask, so a sign-in failure never re-prompts over them. An SSTP config with
+  the placeholder gets the provided user name in `user=` in memory at connect (`sstp_with_user`), as for a slot.
+
 ### The SoftEther wizard (2.1.21)
 
 Spec `superpowers/specs/2026-12-15-softether-wizard-design.md`, plan `superpowers/plans/2026-12-15-softether-wizard.md`;

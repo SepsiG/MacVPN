@@ -482,13 +482,15 @@ pub struct SelectionInput {
     pub secrets: Vec<SecretChoice>,
     pub slots: Vec<String>,
     pub inline_secrets: Vec<InlineChoice>,
+    /// Connections published with a shared account (their own user name and password).
+    pub shared_accounts: Vec<String>,
 }
 
 impl SelectionInput {
     /// UUID-shaped ids, known fields, bounded lists (the builder checks that each exists and may be published).
     pub fn parse(&self) -> Result<PublishSelection, String> {
         let lists = [self.folders.len(), self.connections.len(), self.secrets.len(), self.slots.len()];
-        if lists.into_iter().chain([self.inline_secrets.len()]).any(|n| n > MAX_SELECTION) {
+        if lists.into_iter().chain([self.inline_secrets.len(), self.shared_accounts.len()]).any(|n| n > MAX_SELECTION) {
             return Err("too many items".into());
         }
         let ids = |list: &[String]| list.iter().map(|id| parse_id(id)).collect::<Result<BTreeSet<Uuid>, String>>();
@@ -509,6 +511,7 @@ impl SelectionInput {
             secrets,
             slots: ids(&self.slots)?,
             inline_secrets,
+            shared_accounts: ids(&self.shared_accounts)?,
         })
     }
 }
@@ -608,6 +611,8 @@ pub struct PublishCounts {
     pub connections: usize,
     pub slots: usize,
     pub secrets: usize,
+    /// Ticked shared accounts.
+    pub shared_accounts: usize,
 }
 
 /// The publish wizard's steps 2–4 for a selection.
@@ -621,6 +626,8 @@ pub struct PublishPreviewView {
     pub inline_secrets: Vec<ItemField>,
     /// `psk` / `keypass` stored for a selected connection.
     pub available_secrets: Vec<ItemField>,
+    /// Selected connections whose own user name and password can be published as a shared account.
+    pub available_shared_accounts: Vec<String>,
     pub available_slots: Vec<SlotChoice>,
     /// Connections that cannot be published: `inlineCredentials`, `config`, `nativeSettings`, `configTooLarge`,
     /// `connectionName` or `invalid`.
@@ -654,10 +661,11 @@ impl From<PublishPreview> for PublishPreviewView {
         let field = |item: &Uuid, field: &'static str| ItemField { item: uuid_string(item), field };
         let (folders, connections, slots, secrets) = p.payload_counts;
         PublishPreviewView {
-            counts: PublishCounts { folders, connections, slots, secrets },
+            counts: PublishCounts { folders, connections, slots, secrets, shared_accounts: p.shared_accounts },
             personal: p.personal.iter().map(|(id, f)| field(id, personal_name(*f))).collect(),
             inline_secrets: p.inline_secrets.iter().map(|(id, s)| field(id, s.as_str())).collect(),
             available_secrets: p.available_secrets.iter().map(|(id, f)| field(id, f.raw_value())).collect(),
+            available_shared_accounts: p.available_shared_accounts.iter().map(uuid_string).collect(),
             available_slots: p
                 .available_slots
                 .iter()
@@ -1608,19 +1616,21 @@ mod tests {
             "connections": [A],
             "secrets": [{ "item": A, "field": "psk" }, { "item": A, "field": "keypass" }],
             "slots": [A],
-            "inlineSecrets": [{ "item": A, "secret": "tlsCrypt" }]
+            "inlineSecrets": [{ "item": A, "secret": "tlsCrypt" }],
+            "sharedAccounts": [A]
         }))
         .unwrap();
         let sel = input.parse().unwrap();
         let id = parse_id(A).unwrap();
         assert_eq!(sel.secrets, BTreeSet::from([(id, SecretField::Psk), (id, SecretField::KeyPassword)]));
         assert_eq!(sel.inline_secrets, BTreeSet::from([(id, InlineSecret::TlsCrypt)]));
+        assert_eq!(sel.shared_accounts, BTreeSet::from([id]));
         // Missing lists are empty; unknown keys are refused.
         assert_eq!(serde_json::from_value::<SelectionInput>(serde_json::json!({})).unwrap(), SelectionInput::default());
         assert!(serde_json::from_value::<SelectionInput>(serde_json::json!({ "everything": true })).is_err());
         let bad = |input: SelectionInput| input.parse().is_err();
         assert!(bad(SelectionInput { connections: vec!["Office".into()], ..Default::default() }));
-        // Only PSKs and key passwords can be shared: never a user name or a password.
+        // Only PSKs and key passwords are team secret ticks: a user name and password go only as a shared account.
         for field in ["username", "password", "otp", ""] {
             let secrets = vec![SecretChoice { item: A.into(), field: field.into() }];
             assert!(bad(SelectionInput { secrets, ..Default::default() }), "{field}");
@@ -1628,6 +1638,8 @@ mod tests {
         let inline_secrets = vec![InlineChoice { item: A.into(), secret: "authUserPass".into() }];
         assert!(bad(SelectionInput { inline_secrets, ..Default::default() }));
         assert!(bad(SelectionInput { folders: vec![A.into(); MAX_SELECTION + 1], ..Default::default() }));
+        assert!(bad(SelectionInput { shared_accounts: vec!["Office".into()], ..Default::default() }));
+        assert!(bad(SelectionInput { shared_accounts: vec![A.into(); MAX_SELECTION + 1], ..Default::default() }));
     }
 
     #[test]

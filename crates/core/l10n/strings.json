@@ -897,6 +897,10 @@
       "hu": "Saját mappa",
       "scope": "app"
     },
+    "Your own sign-in can be changed here; the rest comes from the team catalog.": {
+      "hu": "A saját bejelentkezésedet itt módosíthatod; a többit a csapatkatalógus adja.",
+      "scope": "app"
+    },
     "Your private keys and credentials are not included. The shared TLS key (%@) is: every user of the server has the same one, and the copy needs it to connect. Passwords and the PSK stored in the vault are not included.": {
       "hu": "A privát kulcsaid és a hitelesítő adataid nem kerülnek bele. A közös TLS-kulcs (%@) igen: a szerver minden felhasználójának ugyanez, és a másolatnak szüksége van rá a csatlakozáshoz. A széfben tárolt jelszavak és a PSK nem kerülnek bele.",
       "scope": "app"
@@ -4218,6 +4222,10 @@
     },
     "Published in “%@” (v%d)": {
       "hu": "Közzétéve: „%@” (v%d)",
+      "scope": "app"
+    },
+    "Fingerprint:": {
+      "hu": "Ujjlenyomat:",
       "scope": "app"
     },
     "Publisher fingerprint": {
@@ -8457,6 +8465,34 @@
     "Checking the certificate and saving…": {
       "hu": "A tanúsítvány ellenőrzése és mentés…",
       "scope": "app"
+    },
+    "A shared account needs the connection’s own saved user name and password (not a shared credential).": {
+      "hu": "A közös fiókhoz a kapcsolat saját mentett felhasználóneve és jelszava kell (nem közös hitelesítő adat).",
+      "scope": "core-rust"
+    },
+    "Shared account: user name and password": {
+      "hu": "Közös fiók: felhasználónév és jelszó",
+      "scope": "app"
+    },
+    "Whoever has the team key also has this password. The VPN server log cannot tell members apart. When a member leaves, rotate the team key first, then change the VPN password and publish it under the new key.": {
+      "hu": "Akinél megvan a csapatkulcs, ezt a jelszót is ismeri. A VPN-szerver naplója nem tudja megkülönböztetni a tagokat. Ha valaki kilép a csapatból, előbb cseréld le a csapatkulcsot, csak utána változtasd meg a VPN-jelszót, és tedd közzé az új kulccsal.",
+      "scope": "app"
+    },
+    "Members need MacVPN 2.1.24 or newer for a catalog with a shared account.": {
+      "hu": "Közös fiókot tartalmazó katalógushoz a tagoknak MacVPN 2.1.24 vagy újabb kell.",
+      "scope": "app"
+    },
+    "Shared accounts included: %lld": {
+      "hu": "Közös fiókok: %lld",
+      "scope": "app"
+    },
+    "Provided by the team catalog": {
+      "hu": "A csapatkatalógus adja",
+      "scope": "app"
+    },
+    "The team catalog provides this connection’s user name and password.": {
+      "hu": "Ennek a kapcsolatnak a felhasználónevét és jelszavát a csapatkatalógus adja.",
+      "scope": "core-rust"
     }
   },
   "version": 1

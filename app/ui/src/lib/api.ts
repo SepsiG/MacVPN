@@ -349,6 +349,16 @@ export interface SystemFields {
 }
 
 /// Which secret fields have a value in the vault.
+/// A team catalog connection's own sign-in fields (spec 6): `user` the user name / account name field, `psk` and
+/// `keyPassword` the secrets the catalog does not provide. `sharedAccount`: the catalog provides the user name and
+/// password (the fields and the credential choice are read-only, "Provided by the team catalog").
+export interface TeamSignIn {
+  user: boolean;
+  psk: boolean;
+  keyPassword: boolean;
+  sharedAccount?: boolean;
+}
+
 export interface StoredSecrets {
   password: boolean;
   psk: boolean;
@@ -384,8 +394,12 @@ export interface EditorView {
   removed: boolean;
   /// The shared credential (its name) the username and password come from; `null`: its own fields.
   credential: string | null;
-  /// A team catalog's connection: "Managed by the team catalog “…”". Read-only except the risky settings' checkbox.
+  /// A team catalog's connection: "Managed by the team catalog “…”". The catalog's parts are read-only; the
+  /// member's own sign-in (`teamSignIn`) and the risky settings' checkbox are not.
   readOnly?: string | null;
+  /// A team catalog's connection: which of the member's own sign-in fields are editable (the password and the
+  /// credential choice always are). Absent for other connections.
+  teamSignIn?: TeamSignIn;
   /// What the platform says about the draft's settings (WinVPN 2c). Absent on macOS.
   platform?: EditorPlatformView;
   /// WireGuard: the key panel, derived by the backend from the draft's config text. Absent for the other kinds.

@@ -103,7 +103,7 @@ A one-line **subscription string** can carry all three at once: `macvpn-sub:<bas
 - **Credential slots:**
   - Each slot maps to a **shared credential** (1.2 section 3a) in the subscriber's vault, matched by slot id.
   - At first use, MacVPN asks: "Company AD — enter your username and password". This uses the credential prompt from 1.1 and is saved to the user's own vault.
-  - The catalog never contains user credentials.
+  - The catalog never contains user credentials, except an opt-in **shared account** (from 2.1.24, see [2026-12-16-catalog-shared-account-design.md](2026-12-16-catalog-shared-account-design.md)).
 - **Updates:** a new catalog version is applied in one transaction: add, change, remove.
   - A connection that is **up** when it changes or disappears stays up until it disconnects. The new config takes effect on the next connect. A notification says "Team catalog updated: 2 changed, 1 removed".
   - A removed connection is deleted after it disconnects. The user's pins and ranking for it are dropped.
